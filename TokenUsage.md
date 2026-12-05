@@ -16,3 +16,4 @@ percents, includes other usage on the account).
 | todo_cli-20261205-143730 | v0.7 | todo_cli | complete | PASS | 2 | 4/4 | 104 | 64 | 11,059 | 620,261 | 130,392 | 11,123 | 10% → 10% | single-file spec → planner ran features sequentially |
 | todo_cli-20261205-145040 | v0.8 | todo_cli | complete | PASS | 2 | 5/5 | 209 | 80 | 12,203 | 780,468 | 160,044 | 12,283 | 10% → 11% | human approval d→y ×5; 89 s of 209 s waiting on prompts |
 | todo_cli-baseline-20261205-150703 | baseline | todo_cli | complete | PASS | 1 | 1/1 | 18 | 8 | 2,517 | 74,868 | 14,356 | 2,525 | n/a | single agent, 1 session, 7 turns |
+| todo_cli-20261205-151139 | v0.9 | todo_cli | complete | PASS | 2 | 5/5 | 36 | 18 | 4,591 | 161,892 | 41,891 | 4,609 | 12% → 12% | 2 batches, evaluator skipped ×2 (auto), Sonnet planner, --yes |

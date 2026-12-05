@@ -13,7 +13,7 @@ A minimal software factory: spec in -> planned features -> agent-built code -> g
 - `factory/orchestrator.py` scheduler: parallel worktrees, serial merge queue, retries, budget
 - `factory/usage.py`       appends one row per run to `TokenUsage.md`
 - `factory/baseline.py`    single-agent baseline on the same spec, for cost comparison
-- `factory/config.yaml`   model, retries, budget, workers
+- `factory/config.yaml`   model, retries, budget, workers, evaluator mode, batching
 - `evals/<name>/spec.md`  sample specs; `evals/<name>/tests/` acceptance tests
 - `workspace/`            target repos the factory builds (gitignored)
 - `notes/concepts.md`     learning notes from primary sources

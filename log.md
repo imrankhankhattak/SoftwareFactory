@@ -182,3 +182,20 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - `notes/postmortem-token-cost.md`: why the factory used more tokens, kept as input for a later postmortem.
 **Why:** the factory's token cost had to be compared with a plain coding agent on measured numbers, not an estimate.
 **Result (todo_cli):** baseline PASS in 18 s, 7 turns, 2.5k out, 89k cached, $0.09. Factory v0.8: 12.2k out, 940k cached, $0.94, ~120 s machine time. That's about 10× the cost for the same acceptance result. Rule: a spec this small doesn't justify the factory; 6b (evaluator `auto`, batching features that touch the same files) and 6c (a multi-file eval) must show where the factory earns its overhead.
+
+## v0.9 — 2026-12-05 — Cost cuts: evaluator auto mode, feature batching, small-spec planner (plan step 6b)
+**Type:** structure, config
+**Changes:**
+- `orchestrator.py`: `evaluator_mode` = `always` | `auto` | `off`. In `auto` the evaluator is skipped when the gate passed and the diff is ≤ `evaluator_max_diff_lines` changed lines. The skip is recorded as `evaluations: [{"skipped": reason}]`, and the approval prompt says "evaluator skipped". The hidden acceptance tests still run at the end.
+- `planner.py`: `batch_features()` merges features whose `touches` overlap into one work unit (`id` = `F1+F2+…`, with `members`), up to `batch_max_features`. Overlapping features could never run in parallel, so this only removes per-session overhead. A merge that would create a dependency cycle is skipped. `features.json` is unchanged; `mark_done` marks every member, and `TokenUsage.md` counts members. `overlaps()` moved here from `orchestrator.py`.
+- `planner.py`: specs shorter than `small_spec_chars` are planned with `model` (Sonnet) instead of `planner_model` (Opus).
+- `generator.py`: the prompt accepts a batch ("this feature (or batch of features)").
+- `config.yaml`: `evaluator_mode: auto`, `evaluator_max_diff_lines: 150`, `batch_max_features: 4`, `small_spec_chars: 3000`.
+**Why:** the 6a baseline showed the factory cost ~10× a single agent on todo_cli (`notes/postmortem-token-cost.md`). Per-session overhead (11 sessions × ~14.5k) and evaluators that found nothing were most of it.
+
+### v0.9 run (todo_cli, 2 workers, `--yes`)
+**Complete, acceptance PASS** (`runs/todo_cli-20261205-151139.json`): 5 features in 2 batches (F1+F2+F3+F4, F5), both first attempt, evaluator skipped on both (diffs of 116 and 31 lines). 3 sessions, 36 s, 4.6k out, 204k cached, $0.23.
+- Compared with v0.8: 12.2k → 4.6k output (−62%), 940k → 204k cached (−78%), $0.94 → $0.23, ~120 s → 36 s of machine time.
+- Compared with the baseline: still ~2.5× its cost ($0.09). That is the planner session plus one extra generator session.
+- Trade-off: on small diffs nothing independent checks the work before merge except the gate and, if enabled, the human. Use `evaluator_mode: always` when the generator's own tests are not trusted.
+**Not yet:** 6c, a multi-file eval where batching keeps the parallel units separate and the evaluator's value can be measured.

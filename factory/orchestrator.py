@@ -32,7 +32,7 @@ from .common import (
 from .evaluator import evaluate
 from .gate import GateResult, run_acceptance, run_gate
 from .generator import implement
-from .planner import plan, validate_features
+from .planner import batch_features, overlaps, plan, planner_model, validate_features
 from .usage import append_usage, factory_version
 
 OWNED = ("features.json", "progress.md")   # only the orchestrator changes these, on main
@@ -47,29 +47,19 @@ def sh_clean(workdir: Path) -> None:
     git(workdir, "clean", "-fdq")
 
 
-def overlaps(a: list[str], b: list[str]) -> bool:
-    """True if two `touches` lists share a path ("*" = everything, "dir/" = a directory)."""
-    for p in a:
-        for q in b:
-            if "*" in (p, q) or p == q:
-                return True
-            pd, qd = p.rstrip("/") + "/", q.rstrip("/") + "/"
-            if q.startswith(pd) or p.startswith(qd):
-                return True
-    return False
-
-
 def mark_done(workdir: Path, fid: str) -> None:
     fpath = workdir / "features.json"
     features = json.loads(fpath.read_text())
+    ids = fid.split("+")   # a batch "F2+F3" marks every member done
     for f in features:
-        if f["id"] == fid:
+        if f["id"] in ids:
             f["done"] = True
     fpath.write_text(json.dumps(features, indent=2) + "\n")
     progress = workdir / "progress.md"
     lines = progress.read_text().splitlines()
     progress.write_text("\n".join(
-        ln.replace("- [ ]", "- [x]", 1) if ln.startswith(f"- [ ] {fid} ") else ln
+        ln.replace("- [ ]", "- [x]", 1)
+        if any(ln.startswith(f"- [ ] {i} ") for i in ids) else ln
         for ln in lines) + "\n")
     git(workdir, "add", "-A")
     git(workdir, "commit", "-q", "--allow-empty", "-m", f"chore({fid}): merged")
@@ -165,7 +155,11 @@ class Factory:
         'q' sets self.stop and returns a reason."""
         base = self.main_branch
         print(f"\n===== MERGE APPROVAL: {feat['id']} — {feat['title']} =====", flush=True)
-        print(f"evaluator score={verdict.score}" + "".join(f"\n  - {i}" for i in verdict.issues))
+        if verdict is None:
+            print("evaluator skipped (evaluator_mode, small diff)")
+        else:
+            print(f"evaluator score={verdict.score}"
+                  + "".join(f"\n  - {i}" for i in verdict.issues))
         print(sh(f"git diff --stat {base}...HEAD", wt).stdout.rstrip())
         t0 = time.time()
         try:
@@ -219,7 +213,8 @@ class Factory:
 
     def run_feature(self, feat: dict, port: int) -> dict:
         fid, cfg = feat["id"], self.cfg
-        entry: dict = {"id": fid, "attempts": 0, "passed": False, "cost_usd": 0.0, "port": port}
+        entry: dict = {"id": fid, "members": feat.get("members", [fid]), "attempts": 0,
+                       "passed": False, "cost_usd": 0.0, "port": port}
         with self.lock:
             self.report["features"].append(entry)
         wt, branch = self.wt_root / fid, f"feat/{fid}"
@@ -260,6 +255,21 @@ class Factory:
                     break
                 head = git(wt, "rev-parse", "HEAD")
                 base = git(wt, "merge-base", self.main_branch, "HEAD")
+                skip = self.skip_evaluator(wt, base)
+                if skip:
+                    entry.setdefault("evaluations", []).append({"skipped": skip})
+                    log(f"{fid} eval SKIPPED: {skip}")
+                    feedback = self.merge(feat, wt, branch, None)
+                    entry.setdefault("merges", []).append(feedback or "merged")
+                    if self.stop == "human_stopped":
+                        break
+                    if feedback is None:
+                        entry["approved_by"] = "human" if self.human_merge else "auto"
+                        entry["passed"] = True
+                        log(f"{fid} MERGED into {self.main_branch}")
+                        break
+                    log(f"{fid} merge FAIL: {feedback.splitlines()[0][:100]}")
+                    continue
                 verdict = evaluate(feat, base, wt, cfg, self.share(), env)
                 self.account(verdict.run)
                 self.guard_refs(wt, branch)
@@ -303,6 +313,20 @@ class Factory:
             if entry["passed"]:   # unmerged branches are kept for inspection
                 sh(f"git branch -q -D {branch}", self.main)
         return entry
+
+    def skip_evaluator(self, wt: Path, base: str) -> str | None:
+        """Reason to skip the evaluator, or None to run it (evaluator_mode: always|auto|off)."""
+        mode = self.cfg.get("evaluator_mode", "always")
+        if mode == "off":
+            return "evaluator_mode=off"
+        if mode != "auto":
+            return None
+        lines = 0
+        for row in git(wt, "diff", "--numstat", f"{base}..HEAD").splitlines():
+            added, deleted, _ = row.split("\t", 2)
+            lines += int(added) + int(deleted) if added != "-" else 0
+        limit = int(self.cfg.get("evaluator_max_diff_lines", 0))
+        return f"gate passed, diff {lines} <= {limit} lines" if lines <= limit else None
 
     # ---- scheduler --------------------------------------------------------------
     def schedule(self, features: list[dict]) -> None:
@@ -351,7 +375,7 @@ class Factory:
                              "run interactively or pass --yes")
         if self.wt_root.exists():   # leftovers from a crashed run
             shutil.rmtree(self.wt_root)
-        log(f"planning {spec_path.name}")
+        log(f"planning {spec_path.name} with {planner_model(spec_path, self.cfg)}")
         self.main, prun = plan(spec_path, self.cfg, self.remaining())
         self.account(prun)
         if prun.budget_hit:
@@ -364,10 +388,12 @@ class Factory:
                                for f in features]
         log(f"planned {len(features)} features (tokens {fmt_tokens(prun.tokens)}, "
             f"{self.status_line()})")
-        for f in features:
-            log(f"  {f['id']} depends_on={f['depends_on']} touches={f['touches']}")
+        units = batch_features(features, int(self.cfg.get("batch_max_features", 1)))
+        self.report["batches"] = [u.get("members", [u["id"]]) for u in units]
+        for u in units:
+            log(f"  {u['id']} depends_on={u['depends_on']} touches={u['touches']}")
 
-        self.schedule(features)
+        self.schedule(units)
 
         passed = all(f.get("passed") for f in self.report["features"])
         status = self.stop or ("complete" if passed else "blocked")

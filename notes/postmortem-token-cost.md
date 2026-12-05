@@ -82,3 +82,19 @@ The earlier estimate (3× fewer tokens, half the time) was too generous to the f
 spec the factory costs about 10× the context and 5× the output for the same acceptance result.
 What it bought: twice as many tests, independent evaluation, and human approval per feature,
 none of which changed the outcome here.
+
+## 6b result: cost cuts (v0.9, 2026-12-05)
+`runs/todo_cli-20261205-151139.json`: batching (2 sessions instead of 5), evaluator `auto`
+(skipped on both), Sonnet planner.
+
+| | Factory v0.8 | Factory v0.9 | Baseline |
+|---|---|---|---|
+| Sessions | 11 | 3 | 1 |
+| Output tokens | 12,203 | 4,591 | 2,517 |
+| Cache read + write | 940,512 | 203,783 | 89,224 |
+| Machine time | ~120 s | 36 s | 18 s |
+| Cost (API-equivalent) | $0.94 | $0.23 | $0.09 |
+
+The remaining ~2.5× gap is the planner session plus one extra generator session. Most of the
+saving came from fewer sessions and from skipping the evaluator, so on small diffs v0.9 checks
+less before merging than v0.8 did.

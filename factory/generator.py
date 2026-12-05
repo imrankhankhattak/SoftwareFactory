@@ -15,7 +15,7 @@ your work after the gate passes. Keep the code passing `ruff check .` and `pytes
 PROMPT = """Start by reading SPEC.md, progress.md, and running `git log --oneline -20`.
 If init.sh exists, run `bash init.sh`. If the app needs a network port, use $FACTORY_PORT.
 
-Implement this feature, and only this feature:
+Implement this feature (or batch of features), and nothing else:
 {feature}
 
 Add or update pytest tests that cover its acceptance criteria. Run `ruff check .` and

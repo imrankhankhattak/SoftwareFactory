@@ -64,6 +64,72 @@ def validate_features(features: list) -> list:
     return features
 
 
+def planner_model(spec_path: Path, cfg: dict) -> str:
+    """Small specs don't need the bigger planner model (v0.9 cost cut)."""
+    if len(spec_path.read_text()) < int(cfg.get("small_spec_chars", 0)):
+        return cfg["model"]
+    return cfg["planner_model"]
+
+
+def overlaps(a: list[str], b: list[str]) -> bool:
+    """True if two `touches` lists share a path ("*" = everything, "dir/" = a directory)."""
+    for p in a:
+        for q in b:
+            if "*" in (p, q) or p == q:
+                return True
+            pd, qd = p.rstrip("/") + "/", q.rstrip("/") + "/"
+            if q.startswith(pd) or p.startswith(qd):
+                return True
+    return False
+
+
+def batch_features(features: list[dict], max_size: int) -> list[dict]:
+    """Merge features whose `touches` overlap into one work unit (one generator session).
+
+    Overlapping features can never run in parallel, so batching them only removes the fixed
+    cost of extra sessions. features.json is unchanged: a batch lists its `members`. A merge
+    that would create a dependency cycle between batches is skipped."""
+    if max_size <= 1:
+        return features
+    groups: list[list[dict]] = []
+    for f in features:
+        for g in reversed(groups):
+            if len(g) < max_size and any(overlaps(m["touches"], f["touches"]) for m in g):
+                try:
+                    _as_units(groups[:groups.index(g)] + [g + [f]] + groups[groups.index(g) + 1:],
+                              features)
+                except ValueError:
+                    continue
+                g.append(f)
+                break
+        else:
+            groups.append([f])
+    return _as_units(groups, features)
+
+
+def _as_units(groups: list[list[dict]], features: list[dict]) -> list[dict]:
+    unit_of = {m["id"]: "+".join(x["id"] for x in g) for g in groups for m in g}
+    units = []
+    for g in groups:
+        uid = "+".join(m["id"] for m in g)
+        if len(g) == 1:
+            units.append({**g[0], "depends_on": sorted({unit_of[d] for d in g[0]["depends_on"]
+                                                         if d in unit_of})})
+            continue
+        units.append({
+            "id": uid,
+            "title": "; ".join(m["title"] for m in g),
+            "description": "Implement these features together, in order:\n" + "\n".join(
+                f"- {m['id']} {m['title']}: {m['description']}" for m in g),
+            "acceptance": [f"{m['id']}: {a}" for m in g for a in m.get("acceptance", [])],
+            "depends_on": sorted({unit_of[d] for m in g for d in m["depends_on"]
+                                  if d in unit_of and unit_of[d] != uid}),
+            "touches": sorted({t for m in g for t in m["touches"]}),
+            "members": [m["id"] for m in g],
+        })
+    return validate_features(units)
+
+
 def plan(spec_path: Path, cfg: dict, token_budget: int) -> tuple[Path, AgentRun]:
     name = spec_path.parent.name
     workdir = ROOT / "workspace" / name
@@ -76,8 +142,8 @@ def plan(spec_path: Path, cfg: dict, token_budget: int) -> tuple[Path, AgentRun]
     (workdir / "ruff.toml").write_text('[lint]\nselect = ["E", "F"]\n')
     (workdir / ".gitignore").write_text("__pycache__/\n*.pyc\n.pytest_cache/\n.ruff_cache/\n.tmp/\n")
 
-    run = run_agent(PROMPT, workdir, cfg["planner_model"], cfg["max_turns_per_session"],
-                    token_budget, SYSTEM)
+    run = run_agent(PROMPT, workdir, planner_model(spec_path, cfg),
+                    cfg["max_turns_per_session"], token_budget, SYSTEM)
 
     validate_features(json.loads((workdir / "features.json").read_text()))
     for missing in ("progress.md", "init.sh"):
