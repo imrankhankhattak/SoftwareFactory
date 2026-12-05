@@ -12,10 +12,12 @@ A minimal software factory: spec in -> planned features -> agent-built code -> g
 - `factory/evaluator.py`  rubric review of a feature; returns structured feedback
 - `factory/orchestrator.py` scheduler: parallel worktrees, serial merge queue, retries, budget
 - `factory/usage.py`       appends one row per run to `TokenUsage.md`
+- `factory/baseline.py`    single-agent baseline on the same spec, for cost comparison
 - `factory/config.yaml`   model, retries, budget, workers
 - `evals/<name>/spec.md`  sample specs; `evals/<name>/tests/` acceptance tests
 - `workspace/`            target repos the factory builds (gitignored)
 - `notes/concepts.md`     learning notes from primary sources
+- `notes/postmortem-*.md` postmortem inputs (e.g. factory vs. baseline token cost)
 - `log.md`                factory version history
 
 ## Rules for coding agents

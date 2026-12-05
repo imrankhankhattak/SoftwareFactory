@@ -174,3 +174,11 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 **Complete, acceptance PASS** (`runs/todo_cli-20261205-145040.json`): 5 features, all first attempt, evaluator 5/5 on each. Every merge had `approved_by: human` (d→y each time). 209 s total, 89 s of it waiting at prompts. 80 in / 12.2k out fresh tokens.
 - Fix: `human_wait_seconds` is rounded after each addition (the float sum showed `89.09999…`).
 **Not yet exercised in a real run:** `n <comment>` → generator retry, and `q`. Both are covered only by the scripted check.
+
+## v0.8.1 — 2026-12-05 — Single-agent baseline (plan step 6a)
+**Type:** structure, eval
+**Changes:**
+- `factory/baseline.py`: one plain agent (`model` from config) builds the whole spec in one session in `workspace/<eval>.baseline/`. Same workspace setup, gate and hidden acceptance tests as the factory. Report in `runs/<eval>-baseline-*.json` plus a `baseline` row in `TokenUsage.md`.
+- `notes/postmortem-token-cost.md`: why the factory used more tokens, kept as input for a later postmortem.
+**Why:** the factory's token cost had to be compared with a plain coding agent on measured numbers, not an estimate.
+**Result (todo_cli):** baseline PASS in 18 s, 7 turns, 2.5k out, 89k cached, $0.09. Factory v0.8: 12.2k out, 940k cached, $0.94, ~120 s machine time. That's about 10× the cost for the same acceptance result. Rule: a spec this small doesn't justify the factory; 6b (evaluator `auto`, batching features that touch the same files) and 6c (a multi-file eval) must show where the factory earns its overhead.
