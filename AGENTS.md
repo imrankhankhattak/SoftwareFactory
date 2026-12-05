@@ -10,7 +10,8 @@ A minimal software factory: spec in -> planned features -> agent-built code -> g
 - `factory/generator.py`  implements ONE feature per session, commits to git
 - `factory/gate.py`       mechanical checks (lint + tests). No LLM.
 - `factory/evaluator.py`  rubric review of a feature; returns structured feedback
-- `factory/orchestrator.py` loop, retries, workers, budget caps
+- `factory/orchestrator.py` scheduler: parallel worktrees, serial merge queue, retries, budget
+- `factory/usage.py`       appends one row per run to `TokenUsage.md`
 - `factory/config.yaml`   model, retries, budget, workers
 - `evals/<name>/spec.md`  sample specs; `evals/<name>/tests/` acceptance tests
 - `workspace/`            target repos the factory builds (gitignored)
@@ -21,9 +22,10 @@ A minimal software factory: spec in -> planned features -> agent-built code -> g
 1. Work on exactly one feature from `features.json` per session.
 2. Start every session by reading `progress.md` and `git log --oneline -20`.
 3. Never edit acceptance tests in `evals/*/tests/`.
-4. A feature is done only when the gate passes. Then update `progress.md` and commit.
-5. Small commits, message format: `feat(<feature-id>): <summary>`.
-6. If blocked after the retry limit, write the blocker in `progress.md` and stop.
+4. A feature is done only when gate + evaluator pass and it merges cleanly onto main.
+5. Agents never commit or run git commands that write; the orchestrator commits `feat(<id>): <title>` and owns `features.json`/`progress.md`.
+6. Features may run in parallel: stay inside your feature's `touches`; use `$FACTORY_PORT` for any port.
+7. Parallelism must never change the deliverable SPEC.md describes.
 
 ## Every failure becomes a rule
 When the factory fails, add a lint rule, a test, or a line here. Do not just retry.

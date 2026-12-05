@@ -133,3 +133,29 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - `orchestrator.py`: the report stores the evaluator's `bash_calls`/`denials` and each generator attempt's `generator_denials`. The console eval line shows `ran=N denied=M`.
 **Why:** an evaluator that reviews code without running it looks the same as one that ran it unless the factory records its actions. Denials were the root cause of both blocked v0.5 runs and are now visible immediately.
 **Verified:** probe with evaluator tools ran `python -c "print(7)"` → `bash_calls` captured, `denials=0`. No full factory run yet.
+
+## v0.7 — 2026-12-05 — Parallel workers in git worktrees + serial merge queue (plan step 4)
+**Type:** structure, eval, config
+**Changes:**
+- `planner.py`: features get `depends_on` (ids) and `touches` (paths). `validate_features()` checks unique ids, known deps and no cycles. Old plans without these fields fall back to sequential (`depends_on` = previous feature, `touches` = `["*"]`). New rule: parallelism must never change the deliverable that SPEC.md describes.
+- `orchestrator.py` rewritten around a `Factory` class:
+  - **Scheduler:** a thread pool of `workers`. A feature starts when all its deps are merged and its `touches` don't overlap those of any running feature. Features whose deps fail are skipped.
+  - **Worktree per feature:** `workspace/<eval>.worktrees/<id>` on branch `feat/<id>`, with `FACTORY_PORT` = `base_port` + slot. Worktrees are removed afterwards; unmerged branches are kept for inspection. Leftover worktrees from a crashed run are deleted at start.
+  - **Orchestrator-owned commits (option A):** agents never commit. After the gate passes the orchestrator commits `feat(<id>): <title>`, first restoring `features.json`/`progress.md` to the base version. The v0.5 "generator must commit" rule is replaced by "no code changed → fail".
+  - **Merge queue (serial, `merge_lock`):** rebase onto main → re-run the gate → `merge --ff-only` → `chore(<id>): merged`. A rebase conflict resets the branch to main and the generator gets its previous diff as feedback. A gate failure after rebase becomes feedback too.
+  - **Ref guard:** the sandbox lets an agent in a worktree write the shared `.git`. A probe confirmed an agent could `git update-ref refs/heads/main`. After every agent session the orchestrator checks that main equals its own record (`main_sha`, updated only by orchestrator writes) and that the worktree is still on its branch. It restores and fails the attempt otherwise.
+  - **Budget:** shared counters behind a lock. Each session's cap is remaining ÷ running workers.
+  - One crashing feature is recorded as an error and doesn't take down the other workers.
+- `generator.py`: told not to commit or run git commands that write, not to edit `progress.md`, to run `init.sh` if present, and to use `$FACTORY_PORT`.
+- `common.py`: **fix: `sandbox=SANDBOX` was never passed to the agents, so v0.6–v0.6.1 runs were NOT sandboxed** despite the v0.6 entry. Now wired. The probe showed `touch ../outside.txt` → "Operation not permitted". `TMPDIR` is set (the CLI overrides it inside the sandbox with its own temp dir). `run_agent(env=…)` was added.
+- `planner.py`: workspace `.gitignore` now really includes `.tmp/` (the v0.6 entry claimed it did).
+- `factory/usage.py` + `TokenUsage.md`: each run appends one row (version, status, acceptance, workers, features, time, in/out/cache tokens, fresh total, weekly %). Earlier runs were backfilled from `runs/*.json`.
+- `config.yaml`: `workers: 2`, `base_port: 8100`.
+- `evals/todo_cli/spec.md`: now says "single file `todo.py` (no other modules)". The acceptance tests already assumed this (they copy only `todo.py`). Tests unchanged.
+**Why:** step 4 of the plan. Independent features run concurrently and main only ever moves through one gated queue.
+
+### v0.7 dev runs (todo_cli, 2 workers)
+1. **Blocked.** F2+F3 ran in parallel and merged, but F4/F5 failed 3× on "main was moved". The guard compared main with a pre-session snapshot, so another worker's legitimate merge looked like a violation, and the guard **rolled main back**, undoing real merges. Fixed: the guard compares against the orchestrator's `main_sha`, and the main working tree is reset after a restore.
+2. **Complete, acceptance FAIL.** All 6 features were merged (F2‖F3, F4‖F5). The planner had split the app into `store.py`/`cmd_*.py` so features could run in parallel, but the acceptance fixture copies only `todo.py`. Fixed with the spec clarification and the planner rule above.
+3. **Complete, acceptance PASS** (`runs/todo_cli-20261205-143730.json`): 4 features, all first-attempt, 104 s, 64 in / 11.1k out fresh tokens (39k of 50k left). Every feature touches `todo.py`, so the scheduler ran them **sequentially**, the correct fallback for a single-file spec. Parallel speed-up was shown in dev run 2 (F2‖F3, F4‖F5) and needs a multi-file eval to measure properly.
+**Not yet:** a multi-file eval to measure parallel speed-up; human approval before merge (`require_human_merge` still not enforced, plan step 5).

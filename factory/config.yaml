@@ -5,7 +5,8 @@ evaluator_min_score: 4
 max_retries_per_feature: 3
 max_turns_per_session: 40
 max_tokens_per_run: 50000      # input + output tokens (cache excluded); enforced live, mid-session
-workers: 1                      # raise after step 4 (git worktrees)
+workers: 2                      # parallel feature worktrees (v0.7)
+base_port: 8100                 # worker i gets FACTORY_PORT=base_port+i
 require_human_merge: true
 gate:                           # {python} = factory venv interpreter
   lint: "{python} -m ruff check ."

@@ -92,7 +92,8 @@ def _est_out_tokens(msg: AssistantMessage) -> int:
 
 def run_agent(prompt: str, cwd: Path, model: str, max_turns: int,
               token_budget: int, system_prompt: str,
-              tools: list[str] | None = None, output_schema: dict | None = None) -> AgentRun:
+              tools: list[str] | None = None, output_schema: dict | None = None,
+              env: dict | None = None) -> AgentRun:
     """Run one agent session; stop it early once fresh tokens exceed token_budget."""
     tmp = Path(cwd) / ".tmp"
     tmp.mkdir(exist_ok=True)
@@ -104,8 +105,10 @@ def run_agent(prompt: str, cwd: Path, model: str, max_turns: int,
         allowed_tools=tools if tools is not None else ALLOWED_TOOLS,
         permission_mode="dontAsk",
         setting_sources=[],   # isolation: never load the user's settings, hooks or plugins
+        sandbox=SANDBOX,      # Bash writes confined to cwd (v0.6 intent; wired in v0.7)
         output_format={"type": "json_schema", "schema": output_schema} if output_schema else None,
-        env={"PATH": f"{VENV_BIN}:{os.environ.get('PATH', '')}"},
+        env={"PATH": f"{VENV_BIN}:{os.environ.get('PATH', '')}", "TMPDIR": str(tmp),
+             **(env or {})},
     )
 
     async def _go() -> AgentRun:

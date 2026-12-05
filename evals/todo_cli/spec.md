@@ -1,6 +1,6 @@
 # Spec: todo CLI
 
-A Python command-line todo app, `todo.py`, storing items in `todos.json` in the current directory.
+A Python command-line todo app in a single file, `todo.py` (no other modules), storing items in `todos.json` in the current directory.
 
 ## Commands
 - `python todo.py add "<text>"` adds an item, prints `Added #<id>`

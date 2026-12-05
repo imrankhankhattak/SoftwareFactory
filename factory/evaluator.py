@@ -50,11 +50,12 @@ class Verdict:
     run: AgentRun
 
 
-def evaluate(feature: dict, base: str, workdir: Path, cfg: dict, token_budget: int) -> Verdict:
+def evaluate(feature: dict, base: str, workdir: Path, cfg: dict, token_budget: int,
+             env: dict | None = None) -> Verdict:
     prompt = PROMPT.format(id=feature["id"], feature=json.dumps(feature, indent=2), base=base,
                            min_score=cfg["evaluator_min_score"])
     run = run_agent(prompt, workdir, cfg["evaluator_model"], cfg["max_turns_per_session"],
-                    token_budget, SYSTEM, tools=TOOLS, output_schema=SCHEMA)
+                    token_budget, SYSTEM, tools=TOOLS, output_schema=SCHEMA, env=env)
     out = run.structured if isinstance(run.structured, dict) else None
     if out is None:   # no verdict (budget hit or malformed): fail closed
         return Verdict(False, 0, [f"evaluator produced no verdict: {run.result[:200]}"], run)

@@ -1,12 +1,21 @@
-"""Orchestrator: plan -> (generate -> gate, retry) per feature -> acceptance -> report.
+"""Orchestrator: plan -> features in parallel git worktrees -> serial merge queue -> acceptance.
+
+Each feature runs in its own worktree on branch feat/<id>: generate -> gate -> commit -> evaluate.
+Agents never commit; the orchestrator does. A passed branch enters the merge queue (one at a
+time): rebase onto main, re-run the gate, fast-forward main. Conflicts and post-rebase gate
+failures go back to the generator as feedback.
 
 Usage: python -m factory.orchestrator evals/todo_cli/spec.md
 """
 from __future__ import annotations
 
 import json
+import shutil
 import sys
+import threading
 import time
+import traceback
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from .common import (
@@ -17,11 +26,15 @@ from .common import (
     fresh_tokens,
     git,
     load_config,
+    sh,
 )
 from .evaluator import evaluate
-from .gate import run_acceptance, run_gate
+from .gate import GateResult, run_acceptance, run_gate
 from .generator import implement
-from .planner import plan
+from .planner import plan, validate_features
+from .usage import append_usage, factory_version
+
+OWNED = ("features.json", "progress.md")   # only the orchestrator changes these, on main
 
 
 def log(msg: str) -> None:
@@ -31,6 +44,18 @@ def log(msg: str) -> None:
 def sh_clean(workdir: Path) -> None:
     git(workdir, "checkout", "--", ".")
     git(workdir, "clean", "-fdq")
+
+
+def overlaps(a: list[str], b: list[str]) -> bool:
+    """True if two `touches` lists share a path ("*" = everything, "dir/" = a directory)."""
+    for p in a:
+        for q in b:
+            if "*" in (p, q) or p == q:
+                return True
+            pd, qd = p.rstrip("/") + "/", q.rstrip("/") + "/"
+            if q.startswith(pd) or p.startswith(qd):
+                return True
+    return False
 
 
 def mark_done(workdir: Path, fid: str) -> None:
@@ -46,129 +71,280 @@ def mark_done(workdir: Path, fid: str) -> None:
         ln.replace("- [ ]", "- [x]", 1) if ln.startswith(f"- [ ] {fid} ") else ln
         for ln in lines) + "\n")
     git(workdir, "add", "-A")
-    git(workdir, "commit", "-q", "--allow-empty", "-m", f"chore({fid}): gate passed")
+    git(workdir, "commit", "-q", "--allow-empty", "-m", f"chore({fid}): merged")
 
 
-def note_blocker(workdir: Path, fid: str, gate_log: str) -> None:
+def note_blocker(workdir: Path, fid: str, reason: str) -> None:
     with (workdir / "progress.md").open("a") as fh:
-        fh.write(f"\n## BLOCKED on {fid}\n```\n{gate_log[-2000:]}\n```\n")
+        fh.write(f"\n## BLOCKED on {fid}\n```\n{reason[-2000:]}\n```\n")
     git(workdir, "add", "-A")
-    git(workdir, "commit", "-q", "-m", f"chore({fid}): blocked after retries")
+    git(workdir, "commit", "-q", "-m", f"chore({fid}): blocked")
+
+
+class Factory:
+    def __init__(self, cfg: dict, spec_path: Path):
+        self.cfg = cfg
+        self.budget = int(cfg["max_tokens_per_run"])
+        self.lock = threading.Lock()         # report + budget
+        self.merge_lock = threading.Lock()   # main branch: worktree add, merge, mark_done
+        self.active = 0
+        self.stop: str | None = None         # set to "budget_exhausted" to stop scheduling
+        self.report: dict = {"spec": str(spec_path.relative_to(ROOT)), "started": time.time(),
+                             "factory_version": factory_version(),
+                             "workers": int(cfg.get("workers", 1)), "features": [],
+                             "cost_usd": 0.0, "tokens": dict.fromkeys(TOKEN_KEYS, 0),
+                             "weekly_util_start": None, "weekly_util_end": None}
+        self.main: Path = Path()
+        self.main_branch = ""
+        self.main_sha = ""   # authoritative tip of main; only the orchestrator moves it
+        self.wt_root = ROOT / "workspace" / f"{spec_path.parent.name}.worktrees"
+
+    # ---- budget ---------------------------------------------------------------
+    def account(self, run) -> None:
+        with self.lock:
+            self.report["cost_usd"] += run.cost_usd
+            for key in TOKEN_KEYS:
+                self.report["tokens"][key] += run.tokens.get(key, 0)
+            if run.weekly_util is not None:
+                if self.report["weekly_util_start"] is None:
+                    self.report["weekly_util_start"] = run.weekly_util
+                self.report["weekly_util_end"] = run.weekly_util
+
+    def remaining(self) -> int:
+        with self.lock:
+            return self.budget - fresh_tokens(self.report["tokens"])
+
+    def share(self) -> int:
+        """Per-session cap: remaining budget split across running workers, so the run can
+        overshoot by at most about one reply per worker."""
+        return max(self.remaining() // max(self.active, 1), 0)
+
+    def status_line(self) -> str:
+        return (f"budget left {max(self.remaining(), 0)}, "
+                f"weekly {fmt_pct(self.report['weekly_util_end'])}")
+
+    # ---- git guard --------------------------------------------------------------
+    def guard_refs(self, wt: Path, branch: str) -> str:
+        """Agents can write the shared .git from a worktree (the sandbox allows it), so check
+        that main is where the orchestrator left it and the worktree is still on its branch.
+        Restore and report. (v0.7 run 1: comparing with a pre-session snapshot flagged other
+        workers' legitimate merges and rolled them back.)"""
+        problems = []
+        with self.merge_lock:
+            now = git(self.main, "rev-parse", self.main_branch)
+            if now != self.main_sha:
+                git(self.main, "update-ref", f"refs/heads/{self.main_branch}", self.main_sha)
+                git(self.main, "reset", "-q", "--hard")   # resync main's working tree
+                problems.append(f"{self.main_branch} was moved "
+                                f"({self.main_sha[:7]} -> {now[:7]})")
+        head = sh("git symbolic-ref -q --short HEAD", wt).stdout.strip()
+        if head != branch:
+            problems.append(f"worktree left branch {branch} (now '{head or 'detached'}')")
+            sh(f"git checkout -q -f {branch}", wt)
+        return "; ".join(problems)
+
+    # ---- one feature ------------------------------------------------------------
+    def commit_if_green(self, feat: dict, wt: Path) -> GateResult:
+        base = git(wt, "merge-base", self.main_branch, "HEAD")
+        git(wt, "checkout", base, "--", *OWNED)   # agents must not change orchestrator files
+        gate = run_gate(wt, self.cfg)
+        if not gate.passed:
+            return gate
+        if git(wt, "status", "--porcelain"):
+            git(wt, "add", "-A")
+            git(wt, "commit", "-q", "-m", f"feat({feat['id']}): {feat['title']}")
+        if not git(wt, "log", "--oneline", f"{self.main_branch}..HEAD"):
+            return GateResult(False, gate.log + "\n== changes: FAIL ==\nNo code was changed.")
+        return gate
+
+    def merge(self, feat: dict, wt: Path, branch: str) -> str | None:
+        """Merge queue step. Returns None on success, else feedback for the generator."""
+        with self.merge_lock:
+            if sh(f"git rebase -q {self.main_branch}", wt).returncode != 0:
+                diff = sh(f"git diff {self.main_branch}...HEAD", wt).stdout
+                sh("git rebase --abort", wt)
+                git(wt, "reset", "-q", "--hard", self.main_branch)
+                return ("Your work conflicted with features merged meanwhile, so it was reset "
+                        "to the latest main. Re-apply your change on top of the current code. "
+                        f"Your previous diff:\n{diff[:2500]}")
+            gate = run_gate(wt, self.cfg)
+            if not gate.passed:
+                return "After rebasing onto the latest main the gate failed:\n" + gate.log
+            git(self.main, "merge", "-q", "--ff-only", branch)
+            mark_done(self.main, feat["id"])
+            self.main_sha = git(self.main, "rev-parse", "HEAD")
+            return None
+
+    def run_feature(self, feat: dict, port: int) -> dict:
+        fid, cfg = feat["id"], self.cfg
+        entry: dict = {"id": fid, "attempts": 0, "passed": False, "cost_usd": 0.0, "port": port}
+        with self.lock:
+            self.report["features"].append(entry)
+        wt, branch = self.wt_root / fid, f"feat/{fid}"
+        env = {"FACTORY_PORT": str(port)}
+        feedback = None
+        try:
+            with self.merge_lock:
+                git(self.main, "worktree", "add", "-q", "-b", branch, str(wt), self.main_branch)
+            while entry["attempts"] < cfg["max_retries_per_feature"]:
+                if self.stop or self.remaining() <= 0:
+                    self.stop = "budget_exhausted"
+                    break
+                entry["attempts"] += 1
+                log(f"{fid} attempt {entry['attempts']}: {feat['title']} (port {port})")
+                run = implement(feat, wt, cfg, self.share(), feedback, env)
+                self.account(run)
+                entry["cost_usd"] += run.cost_usd
+                entry.setdefault("tokens", []).append(run.tokens)
+                entry.setdefault("generator_denials", []).append(run.denials)
+                violation = self.guard_refs(wt, branch)
+                entry.setdefault("ref_violations", []).append(violation)
+                if run.budget_hit:
+                    self.stop = "budget_exhausted"
+                    log(f"{fid} stopped: token budget {self.budget} reached")
+                    break
+                gate = self.commit_if_green(feat, wt)
+                if violation:
+                    gate = GateResult(False, gate.log + f"\n== git refs: FAIL ==\n{violation}. "
+                                      "Never run git commands that write.")
+                entry.setdefault("gate_logs", []).append(gate.log[-1500:])
+                log(f"{fid} gate {'PASS' if gate.passed else 'FAIL'} (turns={run.turns}, "
+                    f"tokens {fmt_tokens(run.tokens)}, {self.status_line()})")
+                if not gate.passed:
+                    feedback = gate.log
+                    continue
+                if self.remaining() <= 0:
+                    self.stop = "budget_exhausted"
+                    break
+                head = git(wt, "rev-parse", "HEAD")
+                base = git(wt, "merge-base", self.main_branch, "HEAD")
+                verdict = evaluate(feat, base, wt, cfg, self.share(), env)
+                self.account(verdict.run)
+                self.guard_refs(wt, branch)
+                git(wt, "reset", "-q", "--hard", head)   # evaluator must not change history
+                sh_clean(wt)                             # discard anything it left behind
+                entry.setdefault("evaluations", []).append(
+                    {"passed": verdict.passed, "score": verdict.score, "issues": verdict.issues,
+                     "tokens": verdict.run.tokens, "bash_calls": verdict.run.bash_calls,
+                     "denials": verdict.run.denials})
+                log(f"{fid} eval {'PASS' if verdict.passed else 'FAIL'} score={verdict.score} "
+                    f"ran={len(verdict.run.bash_calls)} denied={verdict.run.denials} "
+                    f"(tokens {fmt_tokens(verdict.run.tokens)}, {self.status_line()})")
+                if verdict.run.budget_hit:
+                    self.stop = "budget_exhausted"
+                    break
+                if not verdict.passed:
+                    feedback = ("Evaluator rejected the feature. Issues:\n- "
+                                + "\n- ".join(verdict.issues))
+                    continue
+                feedback = self.merge(feat, wt, branch)
+                entry.setdefault("merges", []).append(feedback or "merged")
+                if feedback is None:
+                    entry["passed"] = True
+                    log(f"{fid} MERGED into {self.main_branch}")
+                    break
+                log(f"{fid} merge FAIL: {feedback.splitlines()[0][:100]}")
+        except Exception:  # noqa: BLE001 -- one broken feature must not crash other workers
+            feedback = traceback.format_exc()
+            entry["error"] = feedback[-1500:]
+            log(f"{fid} ERROR: {feedback.strip().splitlines()[-1]}")
+        finally:
+            if not entry["passed"] and not self.stop:
+                with self.merge_lock:
+                    note_blocker(self.main, fid, feedback or "")
+                    self.main_sha = git(self.main, "rev-parse", "HEAD")
+            if wt.exists():
+                sh(f"git worktree remove --force {wt}", self.main)
+            if entry["passed"]:   # unmerged branches are kept for inspection
+                sh(f"git branch -q -D {branch}", self.main)
+        return entry
+
+    # ---- scheduler --------------------------------------------------------------
+    def schedule(self, features: list[dict]) -> None:
+        workers = max(int(self.cfg.get("workers", 1)), 1)
+        ports = [int(self.cfg.get("base_port", 8100)) + i for i in range(workers)]
+        merged: set[str] = set()
+        failed: set[str] = set()
+        pending = list(features)
+        running: dict = {}   # future -> (feature, port)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            while True:
+                for feat in list(pending):
+                    if self.stop or len(running) >= workers:
+                        break
+                    if failed & set(feat["depends_on"]):
+                        pending.remove(feat)
+                        failed.add(feat["id"])
+                        with self.lock:
+                            self.report["features"].append(
+                                {"id": feat["id"], "passed": False, "skipped": "dependency failed"})
+                        continue
+                    if not set(feat["depends_on"]) <= merged:
+                        continue
+                    if any(overlaps(feat["touches"], f["touches"]) for f, _ in running.values()):
+                        continue
+                    pending.remove(feat)
+                    port = ports.pop(0)
+                    self.active += 1
+                    running[pool.submit(self.run_feature, feat, port)] = (feat, port)
+                if not running:
+                    break
+                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                for fut in done:
+                    feat, port = running.pop(fut)
+                    self.active -= 1
+                    ports.append(port)
+                    (merged if fut.result()["passed"] else failed).add(feat["id"])
+        for feat in pending:   # never started (budget stop)
+            self.report["features"].append({"id": feat["id"], "passed": False,
+                                            "skipped": self.stop or "not scheduled"})
+
+    # ---- run --------------------------------------------------------------------
+    def run(self, spec_path: Path) -> int:
+        if self.wt_root.exists():   # leftovers from a crashed run
+            shutil.rmtree(self.wt_root)
+        log(f"planning {spec_path.name}")
+        self.main, prun = plan(spec_path, self.cfg, self.remaining())
+        self.account(prun)
+        if prun.budget_hit:
+            raise SystemExit(f"planner hit the token budget ({self.budget}); "
+                             "raise max_tokens_per_run")
+        self.main_branch = git(self.main, "symbolic-ref", "--short", "HEAD")
+        self.main_sha = git(self.main, "rev-parse", "HEAD")
+        features = validate_features(json.loads((self.main / "features.json").read_text()))
+        self.report["plan"] = [{k: f[k] for k in ("id", "depends_on", "touches")}
+                               for f in features]
+        log(f"planned {len(features)} features (tokens {fmt_tokens(prun.tokens)}, "
+            f"{self.status_line()})")
+        for f in features:
+            log(f"  {f['id']} depends_on={f['depends_on']} touches={f['touches']}")
+
+        self.schedule(features)
+
+        passed = all(f.get("passed") for f in self.report["features"])
+        status = self.stop or ("complete" if passed else "blocked")
+        acc = run_acceptance(spec_path.parent, self.main)
+        self.report.update(status=status, acceptance_passed=acc.passed,
+                           acceptance_log=acc.log[-3000:],
+                           seconds=round(time.time() - self.report["started"]),
+                           commits=git(self.main, "rev-list", "--count", "HEAD"))
+        runs = ROOT / "runs"
+        runs.mkdir(exist_ok=True)
+        out = runs / f"{spec_path.parent.name}-{time.strftime('%Y%m%d-%H%M%S')}.json"
+        out.write_text(json.dumps(self.report, indent=2))
+        append_usage(self.report, out)
+        ws, we = self.report["weekly_util_start"], self.report["weekly_util_end"]
+        used = ("n/a" if ws is None or we is None
+                else f"+{(we - ws) * 100:.0f}% ({fmt_pct(ws)} -> {fmt_pct(we)})")
+        log(f"status={status} acceptance={'PASS' if acc.passed else 'FAIL'} "
+            f"time={self.report['seconds']}s report={out.relative_to(ROOT)}")
+        log(f"total tokens {fmt_tokens(self.report['tokens'])}; weekly limit used {used}")
+        return 0 if status == "complete" and acc.passed else 1
 
 
 def main(spec: str) -> int:
-    cfg = load_config()
     spec_path = (ROOT / spec).resolve() if not Path(spec).is_absolute() else Path(spec)
-    eval_dir = spec_path.parent
-    budget = int(cfg["max_tokens_per_run"])
-    report: dict = {"spec": str(spec_path.relative_to(ROOT)), "started": time.time(),
-                    "features": [], "cost_usd": 0.0,
-                    "tokens": dict.fromkeys(TOKEN_KEYS, 0),
-                    "weekly_util_start": None, "weekly_util_end": None}
-
-    def account(run) -> None:
-        report["cost_usd"] += run.cost_usd
-        for key in TOKEN_KEYS:
-            report["tokens"][key] += run.tokens.get(key, 0)
-        if run.weekly_util is not None:
-            if report["weekly_util_start"] is None:
-                report["weekly_util_start"] = run.weekly_util
-            report["weekly_util_end"] = run.weekly_util
-
-    def weekly() -> str:
-        return f"weekly {fmt_pct(report['weekly_util_end'])}"
-
-    def remaining() -> int:
-        return budget - fresh_tokens(report["tokens"])
-
-    log(f"planning {spec_path.name}")
-    workdir, prun = plan(spec_path, cfg, remaining())
-    account(prun)
-    if prun.budget_hit:
-        raise SystemExit(f"planner hit the token budget ({budget}); raise max_tokens_per_run")
-    features = json.loads((workdir / "features.json").read_text())
-    log(f"planned {len(features)} features (tokens {fmt_tokens(prun.tokens)}, {weekly()})")
-
-    status = "complete"
-    for feat in features:
-        entry = {"id": feat["id"], "attempts": 0, "passed": False, "cost_usd": 0.0}
-        report["features"].append(entry)
-        feedback = None
-        feature_base = git(workdir, "rev-parse", "HEAD")   # evaluator diffs the whole feature
-        while entry["attempts"] < cfg["max_retries_per_feature"]:
-            if remaining() <= 0:
-                status = "budget_exhausted"
-                break
-            entry["attempts"] += 1
-            log(f"{feat['id']} attempt {entry['attempts']}: {feat['title']}")
-            run = implement(feat, workdir, cfg, remaining(), feedback)
-            entry["cost_usd"] += run.cost_usd
-            entry.setdefault("tokens", []).append(run.tokens)
-            entry.setdefault("generator_denials", []).append(run.denials)
-            account(run)
-            if run.budget_hit:
-                status = "budget_exhausted"
-                log(f"{feat['id']} stopped: token budget {budget} reached")
-                break
-            gate = run_gate(workdir, cfg)
-            subjects = git(workdir, "log", "--format=%s", f"{feature_base}..HEAD")
-            committed = f"feat({feat['id']})" in subjects   # once per feature, not per attempt
-            if not committed:   # rule from v0.2 run: generator must commit its own work
-                gate.passed = False
-                gate.log += (f"\n== commit: FAIL ==\nNo commit with message "
-                             f"'feat({feat['id']}): ...' was made. Commit your work.")
-            entry.setdefault("gate_logs", []).append(gate.log[-1500:])
-            entry.setdefault("agent_committed", []).append(committed)
-            log(f"{feat['id']} gate {'PASS' if gate.passed else 'FAIL'} "
-                f"(turns={run.turns}, tokens {fmt_tokens(run.tokens)}, "
-                f"budget left {max(remaining(), 0)}, {weekly()})")
-            if not gate.passed:
-                feedback = gate.log
-                continue
-            if remaining() <= 0:
-                status = "budget_exhausted"
-                break
-            head_eval = git(workdir, "rev-parse", "HEAD")
-            verdict = evaluate(feat, feature_base, workdir, cfg, remaining())
-            account(verdict.run)
-            git(workdir, "reset", "-q", "--hard", head_eval)   # evaluator must not change history
-            sh_clean(workdir)   # discard anything the evaluator left behind
-            entry.setdefault("evaluations", []).append(
-                {"passed": verdict.passed, "score": verdict.score, "issues": verdict.issues,
-                 "tokens": verdict.run.tokens, "bash_calls": verdict.run.bash_calls,
-                 "denials": verdict.run.denials})
-            log(f"{feat['id']} eval {'PASS' if verdict.passed else 'FAIL'} score={verdict.score} "
-                f"ran={len(verdict.run.bash_calls)} denied={verdict.run.denials} "
-                f"(tokens {fmt_tokens(verdict.run.tokens)}, budget left {max(remaining(), 0)}, "
-                f"{weekly()})")
-            if verdict.run.budget_hit:
-                status = "budget_exhausted"
-                break
-            if verdict.passed:
-                entry["passed"] = True
-                mark_done(workdir, feat["id"])
-                break
-            feedback = "Evaluator rejected the feature. Issues:\n- " + "\n- ".join(verdict.issues)
-        if not entry["passed"]:
-            if status == "complete":
-                status = "blocked"
-                note_blocker(workdir, feat["id"], feedback or "")
-            break
-
-    acc = run_acceptance(eval_dir, workdir)
-    report.update(status=status, acceptance_passed=acc.passed, acceptance_log=acc.log[-3000:],
-                  seconds=round(time.time() - report["started"]),
-                  commits=git(workdir, "rev-list", "--count", "HEAD"))
-    runs = ROOT / "runs"
-    runs.mkdir(exist_ok=True)
-    out = runs / f"{eval_dir.name}-{time.strftime('%Y%m%d-%H%M%S')}.json"
-    out.write_text(json.dumps(report, indent=2))
-    ws, we = report["weekly_util_start"], report["weekly_util_end"]
-    used = "n/a" if ws is None or we is None else f"+{(we - ws) * 100:.0f}% ({fmt_pct(ws)} -> {fmt_pct(we)})"
-    log(f"status={status} acceptance={'PASS' if acc.passed else 'FAIL'} "
-        f"time={report['seconds']}s report={out.relative_to(ROOT)}")
-    log(f"total tokens {fmt_tokens(report['tokens'])}; weekly limit used {used}")
-    return 0 if status == "complete" and acc.passed else 1
+    return Factory(load_config(), spec_path).run(spec_path)
 
 
 if __name__ == "__main__":
