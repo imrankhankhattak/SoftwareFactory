@@ -1,0 +1,7 @@
+workspace/
+__pycache__/
+.venv/
+*.pyc
+.env
+runs/
+runs_console.log
