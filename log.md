@@ -169,3 +169,8 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
   - Report: each merged feature has `approved_by: human|auto`, and the run has a `human_wait_seconds` total. A human stop gives `status=human_stopped`.
 **Why:** step 5 of the plan. A human decides what lands on main, not only the gate and evaluator.
 **Verified:** a scripted check on a temp repo, with the gate stubbed: y, n+comment, d→y, q, EOF, a queued merge after q, the non-terminal guard and `--yes` all behave as described. No full factory run yet.
+
+### v0.8 run (todo_cli, 2 workers, interactive)
+**Complete, acceptance PASS** (`runs/todo_cli-20261205-145040.json`): 5 features, all first attempt, evaluator 5/5 on each. Every merge had `approved_by: human` (d→y each time). 209 s total, 89 s of it waiting at prompts. 80 in / 12.2k out fresh tokens.
+- Fix: `human_wait_seconds` is rounded after each addition (the float sum showed `89.09999…`).
+**Not yet exercised in a real run:** `n <comment>` → generator retry, and `q`. Both are covered only by the scripted check.

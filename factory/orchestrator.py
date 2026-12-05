@@ -190,7 +190,8 @@ class Factory:
                     return "human stopped the run at the approval prompt"
         finally:
             with self.lock:
-                self.report["human_wait_seconds"] += round(time.time() - t0, 1)
+                self.report["human_wait_seconds"] = round(
+                    self.report["human_wait_seconds"] + time.time() - t0, 1)
 
     def merge(self, feat: dict, wt: Path, branch: str, verdict=None) -> str | None:
         """Merge queue step. Returns None on success, else feedback for the generator."""

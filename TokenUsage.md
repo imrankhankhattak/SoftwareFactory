@@ -14,3 +14,4 @@ percents, includes other usage on the account).
 | todo_cli-20261205-142657 | v0.7-dev | todo_cli | blocked | FAIL | 2 | 3/6 | 99 | 88 | 14,176 | 803,147 | 217,472 | 14,264 | 8% → 9% | ref-guard bug rolled back other workers' merges |
 | todo_cli-20261205-142908 | v0.7-dev | todo_cli | complete | FAIL | 2 | 6/6 | 107 | 100 | 14,553 | 987,853 | 191,287 | 14,653 | 9% → 9% | planner split app into modules; acceptance copies todo.py only |
 | todo_cli-20261205-143730 | v0.7 | todo_cli | complete | PASS | 2 | 4/4 | 104 | 64 | 11,059 | 620,261 | 130,392 | 11,123 | 10% → 10% | single-file spec → planner ran features sequentially |
+| todo_cli-20261205-145040 | v0.8 | todo_cli | complete | PASS | 2 | 5/5 | 209 | 80 | 12,203 | 780,468 | 160,044 | 12,283 | 10% → 11% | human approval d→y ×5; 89 s of 209 s waiting on prompts |
