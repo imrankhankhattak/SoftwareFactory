@@ -4,4 +4,5 @@ __pycache__/
 *.pyc
 .env
 runs/
-runs_console.log
+notes/
+.DS_Store

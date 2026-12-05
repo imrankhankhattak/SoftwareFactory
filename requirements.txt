@@ -1,0 +1,4 @@
+claude-agent-sdk>=0.2
+PyYAML>=6
+pytest>=8
+ruff>=0.5
