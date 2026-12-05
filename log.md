@@ -159,3 +159,13 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 2. **Complete, acceptance FAIL.** All 6 features were merged (F2‖F3, F4‖F5). The planner had split the app into `store.py`/`cmd_*.py` so features could run in parallel, but the acceptance fixture copies only `todo.py`. Fixed with the spec clarification and the planner rule above.
 3. **Complete, acceptance PASS** (`runs/todo_cli-20261205-143730.json`): 4 features, all first-attempt, 104 s, 64 in / 11.1k out fresh tokens (39k of 50k left). Every feature touches `todo.py`, so the scheduler ran them **sequentially**, the correct fallback for a single-file spec. Parallel speed-up was shown in dev run 2 (F2‖F3, F4‖F5) and needs a multi-file eval to measure properly.
 **Not yet:** a multi-file eval to measure parallel speed-up; human approval before merge (`require_human_merge` still not enforced, plan step 5).
+
+## v0.8 — 2026-12-05 — Human approval before merge (plan step 5)
+**Type:** structure, config
+**Changes:**
+- `orchestrator.py`: `require_human_merge` is now enforced. In the merge queue, after the rebase and the gate re-run and just before the fast-forward, `Factory.approve()` shows the feature, the evaluator score and issues, and the diffstat. The prompt runs inside `merge_lock`, so you get one at a time while the other workers keep going.
+  - `y`: merge. `n <comment>`: reject; the comment goes to the generator as feedback and uses up one retry. `d`: show the full diff. `q`: stop the run; the branch is kept and queued merges are refused.
+  - EOF at the prompt counts as `q`. If stdin is not a terminal, the run stops at startup unless `--yes` is passed. `--yes` merges automatically.
+  - Report: each merged feature has `approved_by: human|auto`, and the run has a `human_wait_seconds` total. A human stop gives `status=human_stopped`.
+**Why:** step 5 of the plan. A human decides what lands on main, not only the gate and evaluator.
+**Verified:** a scripted check on a temp repo, with the gate stubbed: y, n+comment, d→y, q, EOF, a queued merge after q, the non-terminal guard and `--yes` all behave as described. No full factory run yet.

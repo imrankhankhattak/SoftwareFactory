@@ -26,6 +26,7 @@ A minimal software factory: spec in -> planned features -> agent-built code -> g
 5. Agents never commit or run git commands that write; the orchestrator commits `feat(<id>): <title>` and owns `features.json`/`progress.md`.
 6. Features may run in parallel: stay inside your feature's `touches`; use `$FACTORY_PORT` for any port.
 7. Parallelism must never change the deliverable SPEC.md describes.
+8. With `require_human_merge`, a human approves every merge; a rejection comment is feedback to act on, like evaluator issues.
 
 ## Every failure becomes a rule
 When the factory fails, add a lint rule, a test, or a line here. Do not just retry.

@@ -3,9 +3,10 @@
 Each feature runs in its own worktree on branch feat/<id>: generate -> gate -> commit -> evaluate.
 Agents never commit; the orchestrator does. A passed branch enters the merge queue (one at a
 time): rebase onto main, re-run the gate, fast-forward main. Conflicts and post-rebase gate
-failures go back to the generator as feedback.
+failures go back to the generator as feedback. With require_human_merge, a human approves each
+merge at a terminal prompt (serial, inside the merge lock); --yes approves automatically.
 
-Usage: python -m factory.orchestrator evals/todo_cli/spec.md
+Usage: python -m factory.orchestrator evals/todo_cli/spec.md [--yes]
 """
 from __future__ import annotations
 
@@ -82,8 +83,9 @@ def note_blocker(workdir: Path, fid: str, reason: str) -> None:
 
 
 class Factory:
-    def __init__(self, cfg: dict, spec_path: Path):
+    def __init__(self, cfg: dict, spec_path: Path, auto_merge: bool = False):
         self.cfg = cfg
+        self.human_merge = bool(cfg.get("require_human_merge")) and not auto_merge
         self.budget = int(cfg["max_tokens_per_run"])
         self.lock = threading.Lock()         # report + budget
         self.merge_lock = threading.Lock()   # main branch: worktree add, merge, mark_done
@@ -93,7 +95,8 @@ class Factory:
                              "factory_version": factory_version(),
                              "workers": int(cfg.get("workers", 1)), "features": [],
                              "cost_usd": 0.0, "tokens": dict.fromkeys(TOKEN_KEYS, 0),
-                             "weekly_util_start": None, "weekly_util_end": None}
+                             "weekly_util_start": None, "weekly_util_end": None,
+                             "human_wait_seconds": 0.0}
         self.main: Path = Path()
         self.main_branch = ""
         self.main_sha = ""   # authoritative tip of main; only the orchestrator moves it
@@ -157,9 +160,43 @@ class Factory:
             return GateResult(False, gate.log + "\n== changes: FAIL ==\nNo code was changed.")
         return gate
 
-    def merge(self, feat: dict, wt: Path, branch: str) -> str | None:
+    def approve(self, feat: dict, verdict, wt: Path) -> str | None:
+        """Ask the human (caller holds merge_lock). None = approved, else rejection feedback.
+        'q' sets self.stop and returns a reason."""
+        base = self.main_branch
+        print(f"\n===== MERGE APPROVAL: {feat['id']} — {feat['title']} =====", flush=True)
+        print(f"evaluator score={verdict.score}" + "".join(f"\n  - {i}" for i in verdict.issues))
+        print(sh(f"git diff --stat {base}...HEAD", wt).stdout.rstrip())
+        t0 = time.time()
+        try:
+            while True:
+                print("[y] merge  [n <comment>] reject  [d] full diff  [q] stop run > ",
+                      end="", flush=True)
+                ans = sys.stdin.readline()
+                if not ans:                       # EOF: nobody to ask
+                    self.stop = "human_stopped"
+                    return "stdin closed at approval prompt"
+                cmd, _, comment = ans.strip().partition(" ")
+                cmd = cmd.lower()
+                if cmd == "y":
+                    return None
+                if cmd == "d":
+                    print(sh(f"git diff {base}...HEAD", wt).stdout)
+                elif cmd == "n":
+                    return "A human reviewer rejected the merge. " + (
+                        f"Comment: {comment.strip()}" if comment.strip() else "No comment given.")
+                elif cmd == "q":
+                    self.stop = "human_stopped"
+                    return "human stopped the run at the approval prompt"
+        finally:
+            with self.lock:
+                self.report["human_wait_seconds"] += round(time.time() - t0, 1)
+
+    def merge(self, feat: dict, wt: Path, branch: str, verdict=None) -> str | None:
         """Merge queue step. Returns None on success, else feedback for the generator."""
         with self.merge_lock:
+            if self.stop == "human_stopped":
+                return "human stopped the run before this merge"
             if sh(f"git rebase -q {self.main_branch}", wt).returncode != 0:
                 diff = sh(f"git diff {self.main_branch}...HEAD", wt).stdout
                 sh("git rebase --abort", wt)
@@ -170,6 +207,10 @@ class Factory:
             gate = run_gate(wt, self.cfg)
             if not gate.passed:
                 return "After rebasing onto the latest main the gate failed:\n" + gate.log
+            if self.human_merge:
+                rejection = self.approve(feat, verdict, wt)
+                if rejection:
+                    return rejection
             git(self.main, "merge", "-q", "--ff-only", branch)
             mark_done(self.main, feat["id"])
             self.main_sha = git(self.main, "rev-parse", "HEAD")
@@ -237,9 +278,12 @@ class Factory:
                     feedback = ("Evaluator rejected the feature. Issues:\n- "
                                 + "\n- ".join(verdict.issues))
                     continue
-                feedback = self.merge(feat, wt, branch)
+                feedback = self.merge(feat, wt, branch, verdict)
                 entry.setdefault("merges", []).append(feedback or "merged")
+                if self.stop == "human_stopped":
+                    break
                 if feedback is None:
+                    entry["approved_by"] = "human" if self.human_merge else "auto"
                     entry["passed"] = True
                     log(f"{fid} MERGED into {self.main_branch}")
                     break
@@ -301,6 +345,9 @@ class Factory:
 
     # ---- run --------------------------------------------------------------------
     def run(self, spec_path: Path) -> int:
+        if self.human_merge and not sys.stdin.isatty():
+            raise SystemExit("require_human_merge is on but stdin is not a terminal; "
+                             "run interactively or pass --yes")
         if self.wt_root.exists():   # leftovers from a crashed run
             shutil.rmtree(self.wt_root)
         log(f"planning {spec_path.name}")
@@ -342,12 +389,13 @@ class Factory:
         return 0 if status == "complete" and acc.passed else 1
 
 
-def main(spec: str) -> int:
+def main(spec: str, auto_merge: bool = False) -> int:
     spec_path = (ROOT / spec).resolve() if not Path(spec).is_absolute() else Path(spec)
-    return Factory(load_config(), spec_path).run(spec_path)
+    return Factory(load_config(), spec_path, auto_merge).run(spec_path)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--yes"]
+    if len(args) != 1:
         sys.exit(__doc__)
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(args[0], auto_merge="--yes" in sys.argv[1:]))
