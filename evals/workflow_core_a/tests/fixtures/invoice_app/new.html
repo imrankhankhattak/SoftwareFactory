@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>New Invoice</title></head>
+<body>
+<h1>New Invoice</h1>
+<form id="f" onsubmit="return false">
+  <label for="supplier">Supplier name</label>
+  <input id="supplier" name="supplier" type="text" autocomplete="off">
+  <ul id="results" role="listbox" aria-label="Suppliers" hidden></ul>
+  <label for="number">Invoice number</label>
+  <input id="number" name="number" type="text">
+  <label for="amount">Invoice amount</label>
+  <input id="amount" name="amount" type="number" step="0.01">
+  <label for="pin">Approval PIN</label>
+  <input id="pin" name="pin" type="password">
+  <button type="button" id="save" data-action="save-invoice">Save</button>
+</form>
+<script>
+const SUPPLIERS = ["Acme Supplies", "Northwind Traders", "Blue River Foods", "Delta Metals",
+  "Harbor Logistics", "Pine Office Goods", "Summit Paper", "Copper Line Tools", "Oak & Iron",
+  "Bright Path Energy", "Granite Freight", "Silverleaf Catering", "Red Mesa Print",
+  "Lakeside Cleaning", "Polar Cold Chain", "Sunrise Electric", "Meadow Seeds",
+  "Atlas Packaging", "Cobalt IT Services", "Willow Furniture"];
+const input = document.getElementById('supplier');
+const results = document.getElementById('results');
+input.addEventListener('input', () => {
+  // Simulated server search: results appear after a short delay.
+  const q = input.value.trim().toLowerCase();
+  setTimeout(() => {
+    results.innerHTML = '';
+    const hits = q ? SUPPLIERS.filter(s => s.toLowerCase().includes(q)) : [];
+    for (const s of hits) {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.textContent = s;
+      li.addEventListener('click', () => { input.value = s; input.dataset.selected = s; results.hidden = true; });
+      results.appendChild(li);
+    }
+    results.hidden = hits.length === 0;
+  }, 150);
+});
+document.getElementById('save').addEventListener('click', () => {
+  const supplier = input.dataset.selected || '';
+  const number = document.getElementById('number').value.trim();
+  const amount = document.getElementById('amount').value.trim();
+  if (!supplier || !number || !amount || !document.getElementById('pin').value) {
+    alert('All fields are required'); return;
+  }
+  const list = JSON.parse(localStorage.getItem('invoices') || '[]');
+  list.push({supplier, number, amount});
+  localStorage.setItem('invoices', JSON.stringify(list));
+  location.href = 'saved.html?number=' + encodeURIComponent(number);
+});
+</script>
+</body></html>

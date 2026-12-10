@@ -6,7 +6,8 @@ time): rebase onto main, re-run the gate, fast-forward main. Conflicts and post-
 failures go back to the generator as feedback. With require_human_merge, a human approves each
 merge at a terminal prompt (serial, inside the merge lock); --yes approves automatically.
 
-Usage: python -m factory.orchestrator evals/todo_cli/spec.md [--yes]
+Usage: python -m factory.orchestrator evals/todo_cli/spec.md [--yes] [--from <workspace_name>]
+--from starts from a copy of workspace/<workspace_name> (an earlier run) instead of an empty repo.
 """
 from __future__ import annotations
 
@@ -73,8 +74,10 @@ def note_blocker(workdir: Path, fid: str, reason: str) -> None:
 
 
 class Factory:
-    def __init__(self, cfg: dict, spec_path: Path, auto_merge: bool = False):
+    def __init__(self, cfg: dict, spec_path: Path, auto_merge: bool = False,
+                 base: Path | None = None):
         self.cfg = cfg
+        self.base = base
         self.human_merge = bool(cfg.get("require_human_merge")) and not auto_merge
         self.budget = int(cfg["max_tokens_per_run"])
         self.lock = threading.Lock()         # report + budget
@@ -84,6 +87,7 @@ class Factory:
         self.report: dict = {"spec": str(spec_path.relative_to(ROOT)), "started": time.time(),
                              "factory_version": factory_version(),
                              "workers": int(cfg.get("workers", 1)), "features": [],
+                             "from": base.name if base else None,
                              "cost_usd": 0.0, "tokens": dict.fromkeys(TOKEN_KEYS, 0),
                              "weekly_util_start": None, "weekly_util_end": None,
                              "human_wait_seconds": 0.0}
@@ -376,7 +380,7 @@ class Factory:
         if self.wt_root.exists():   # leftovers from a crashed run
             shutil.rmtree(self.wt_root)
         log(f"planning {spec_path.name} with {planner_model(spec_path, self.cfg)}")
-        self.main, prun = plan(spec_path, self.cfg, self.remaining())
+        self.main, prun = plan(spec_path, self.cfg, self.remaining(), self.base)
         self.account(prun)
         if prun.budget_hit:
             raise SystemExit(f"planner hit the token budget ({self.budget}); "
@@ -416,13 +420,30 @@ class Factory:
         return 0 if status == "complete" and acc.passed else 1
 
 
-def main(spec: str, auto_merge: bool = False) -> int:
+def main(spec: str, auto_merge: bool = False, base: str | None = None) -> int:
     spec_path = (ROOT / spec).resolve() if not Path(spec).is_absolute() else Path(spec)
-    return Factory(load_config(), spec_path, auto_merge).run(spec_path)
+    base_path = ROOT / "workspace" / base if base else None
+    return Factory(load_config(), spec_path, auto_merge, base_path).run(spec_path)
+
+
+def parse_args(argv: list[str]) -> tuple[str, bool, str | None]:
+    """-> (spec, auto_merge, base). Raises SystemExit with usage on bad arguments."""
+    auto, base, rest = False, None, []
+    it = iter(argv)
+    for a in it:
+        if a == "--yes":
+            auto = True
+        elif a == "--from":
+            base = next(it, None)
+            if not base:
+                sys.exit(__doc__)
+        else:
+            rest.append(a)
+    if len(rest) != 1:
+        sys.exit(__doc__)
+    return rest[0], auto, base
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--yes"]
-    if len(args) != 1:
-        sys.exit(__doc__)
-    sys.exit(main(args[0], auto_merge="--yes" in sys.argv[1:]))
+    spec, auto, base = parse_args(sys.argv[1:])
+    sys.exit(main(spec, auto_merge=auto, base=base))

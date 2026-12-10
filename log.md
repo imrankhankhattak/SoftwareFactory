@@ -199,3 +199,14 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - Compared with the baseline: still ~2.5× its cost ($0.09). That is the planner session plus one extra generator session.
 - Trade-off: on small diffs nothing independent checks the work before merge except the gate and, if enabled, the human. Use `evaluator_mode: always` when the generator's own tests are not trusted.
 **Not yet:** 6c, a multi-file eval where batching keeps the parallel units separate and the evaluator's value can be measured.
+
+## v0.10 — 2026-12-11 — Continue from a workspace (`--from`), workflow_core_a eval
+**Type:** structure, eval, config
+**Changes:**
+- `planner.py`: `plan(..., base=None)`. With a base workspace, the new workspace starts as a clone of it (history kept, `origin` removed, old `features.json`/`progress.md` deleted) instead of an empty repo, and the planner prompt adds `CONTINUE` ("extend, never rewrite"). Using its own workspace as the base is rejected.
+- `orchestrator.py`: `--from <workspace_name>` flag (`parse_args`), recorded as `"from"` in the run report.
+- `tests/test_planner_from.py`: the first factory unit tests (agent faked).
+- `evals/workflow_core_a/`: part A of the SoftwareToMake.md core loop (schema, store, Playwright recorder, observation, deterministic compiler). It has pinned interfaces, a test-owned fixture invoice app, acceptance tests mapped to AC-01…07/13/14, and `DEVIATIONS.md` (the §22 sign-off).
+- `config.yaml`: `max_turns_per_session` 40 → 60, `max_tokens_per_run` → 150000.
+- `requirements.txt`: eval dependencies (jsonschema, playwright, pytest-timeout, fastapi, httpx, uvicorn). The gate and acceptance tests run with the factory venv, so they are installed there.
+**Why:** SoftwareToMake.md is far bigger than one run. It is split into runs that build on each other, and `planner.plan` used to `rmtree` the workspace, so a later run could not extend an earlier one.

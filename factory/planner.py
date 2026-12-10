@@ -31,6 +31,11 @@ PROMPT = """Read SPEC.md in the current directory. Create exactly these files:
 
 Do not create any other files. Do not commit."""
 
+CONTINUE = """
+This repo already holds code from an earlier factory run (see `git log` and its files).
+Extend that code; never rewrite or delete it. The new features.json lists ONLY the new
+features SPEC.md asks for. You may update init.sh (keep what it already installs)."""
+
 
 def validate_features(features: list) -> list:
     """Check features.json and fill defaults. Raises ValueError when the plan is unusable.
@@ -130,19 +135,32 @@ def _as_units(groups: list[list[dict]], features: list[dict]) -> list[dict]:
     return validate_features(units)
 
 
-def plan(spec_path: Path, cfg: dict, token_budget: int) -> tuple[Path, AgentRun]:
+def plan(spec_path: Path, cfg: dict, token_budget: int,
+         base: Path | None = None) -> tuple[Path, AgentRun]:
+    """With base (an earlier workspace repo), start from a clone of it instead of an empty repo."""
     name = spec_path.parent.name
     workdir = ROOT / "workspace" / name
+    if base is not None and base.resolve() == workdir.resolve():
+        raise ValueError("--from must name a different workspace than this spec's own")
     if workdir.exists():
         shutil.rmtree(workdir)
-    workdir.mkdir(parents=True)
+    if base is None:
+        workdir.mkdir(parents=True)
+        git(workdir, "init", "-q")
+    else:
+        if not (base / ".git").exists():
+            raise FileNotFoundError(f"--from workspace {base} is not a git repo")
+        git(ROOT, "clone", "-q", str(base), str(workdir))
+        git(workdir, "remote", "remove", "origin")
+        for old in ("features.json", "progress.md"):   # the planner must write fresh ones
+            (workdir / old).unlink(missing_ok=True)
     shutil.copy(spec_path, workdir / "SPEC.md")
-    git(workdir, "init", "-q")
     # Project lint config so results don't depend on the machine's user-level ruff config.
     (workdir / "ruff.toml").write_text('[lint]\nselect = ["E", "F"]\n')
     (workdir / ".gitignore").write_text("__pycache__/\n*.pyc\n.pytest_cache/\n.ruff_cache/\n.tmp/\n")
 
-    run = run_agent(PROMPT, workdir, planner_model(spec_path, cfg),
+    prompt = PROMPT + (CONTINUE if base is not None else "")
+    run = run_agent(prompt, workdir, planner_model(spec_path, cfg),
                     cfg["max_turns_per_session"], token_budget, SYSTEM)
 
     validate_features(json.loads((workdir / "features.json").read_text()))

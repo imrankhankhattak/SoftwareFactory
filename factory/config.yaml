@@ -7,9 +7,9 @@ evaluator_max_diff_lines: 150   # auto: diffs up to this many changed lines skip
 batch_max_features: 4           # merge features with overlapping touches into one session
 small_spec_chars: 3000          # specs shorter than this are planned with `model`
 max_retries_per_feature: 3
-max_turns_per_session: 40
-max_tokens_per_run: 50000      # input + output tokens (cache excluded); enforced live, mid-session
-workers: 2                      # parallel feature worktrees (v0.7)
+max_turns_per_session: 60
+max_tokens_per_run: 150000      # input + output tokens (cache excluded); enforced live, mid-session
+workers: 5                      # parallel feature worktrees (v0.7)
 base_port: 8100                 # worker i gets FACTORY_PORT=base_port+i
 require_human_merge: true
 gate:                           # {python} = factory venv interpreter

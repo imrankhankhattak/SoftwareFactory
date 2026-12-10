@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Invoices</title></head>
+<body>
+<h1>Invoices</h1>
+<button type="button" data-action="create-invoice" onclick="location.href='new.html'">New Invoice</button>
+<ul id="saved"></ul>
+<script>
+const list = JSON.parse(localStorage.getItem('invoices') || '[]');
+for (const inv of list) {
+  const li = document.createElement('li');
+  li.textContent = inv.number + ' ' + inv.supplier + ' ' + inv.amount;
+  document.getElementById('saved').appendChild(li);
+}
+</script>
+</body></html>
