@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Executor checks</title></head>
+<body>
+<h1>Executor checks</h1>
+<button type="button" class="del">Delete</button>
+<button type="button" class="del">Delete</button>
+<button type="button" id="go">Go</button>
+<span>Other</span>
+<button type="button" data-testid="dt-btn">Test id</button>
+<button type="button" hidden>Ghost</button>
+<button type="button" id="ghost">Ghost</button>
+<label for="comment">Comment</label>
+<input id="comment" name="comment" type="text">
+<label for="secret">Secret</label>
+<input id="secret" name="secret" type="password">
+<label for="country">Country</label>
+<select id="country" name="country">
+  <option value="">--</option><option value="de">Germany</option><option value="fr">France</option>
+</select>
+<div id="later"></div>
+<p id="log" data-clicks=""></p>
+<script>
+const log = document.getElementById('log');
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b) log.dataset.clicks += b.textContent.trim() + ';';
+});
+setTimeout(() => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'Later';
+  document.getElementById('later').appendChild(b);
+}, 400);
+</script>
+</body></html>

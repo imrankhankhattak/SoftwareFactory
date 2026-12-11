@@ -210,3 +210,12 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - `config.yaml`: `max_turns_per_session` 40 → 60, `max_tokens_per_run` → 150000.
 - `requirements.txt`: eval dependencies (jsonschema, playwright, pytest-timeout, fastapi, httpx, uvicorn). The gate and acceptance tests run with the factory venv, so they are installed there.
 **Why:** SoftwareToMake.md is far bigger than one run. It is split into runs that build on each other, and `planner.plan` used to `rmtree` the workspace, so a later run could not extend an earlier one.
+
+## v0.11 — 2026-12-11 — workflow_core_b eval (review, executor, API)
+**Type:** eval, config
+**Changes:**
+- `evals/workflow_core_b/`: part B of the core loop, run with `--from workflow_core_a`. It pins `WorkflowRepo` (versions, approve with a sha256 checksum, publish/archive, history, executions), the executor (`resolve()` with the §9.5 order, visible-only matching, `AmbiguousTargetError` never clicks, `requires_human_intervention`, cancel, redaction of sensitive inputs) and a FastAPI `create_app(db_path)`. It has 54 acceptance tests, including `test_e2e.py`: record → compile → fix target → approve → publish → 20 parametrised API executions checked through the fixture server's request log.
+- The fixture app is copied from part A. `new.html` now saves supplier, amount and pin length in the URL, and `exec.html` covers ambiguous, hidden, delayed and test-id targets.
+- Checked with a throwaway reference implementation: 5 out of 5 runs pass 54/54. An empty app dir gives 9 failed and 45 errors.
+- `workflow_core_a/DEVIATIONS.md` signed. `config.yaml`: `workers` 5 → 2.
+**Why:** Run A passed (7/7, 54.6k fresh tokens, $2.36). Part B completes the record → execute loop. The 150k budget stays.

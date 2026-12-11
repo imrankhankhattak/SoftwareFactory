@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Saved</title></head>
+<body>
+<h1>Invoice saved</h1>
+<p id="msg" role="status"></p>
+<a href="invoices.html">Back to invoices</a>
+<script>
+const n = new URLSearchParams(location.search).get('number');
+const inv = JSON.parse(localStorage.getItem('invoices') || '[]').find(i => i.number === n);
+document.getElementById('msg').textContent = inv
+  ? 'Invoice ' + inv.number + ' for ' + inv.supplier + ' saved' : 'Invoice not found';
+</script>
+</body></html>

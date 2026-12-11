@@ -15,4 +15,4 @@ The factory builds a Python-only, headless **core-loop slice** first: `workflow_
 | Supervised mode UI controls (§9.3) | Unattended mode, plus a cancel flag in the API | `studio_ui` |
 | 99.5 / 95 / 90 % benchmark targets (§17.1) | Measured on one fixture app only, not an agreed benchmark | after `studio_ui` |
 
-Approved by: ____________  Date: ________
+Approved by: ____________ Imran khan Date: 11-December-2026
