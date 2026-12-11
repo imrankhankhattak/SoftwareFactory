@@ -265,3 +265,9 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - `planner.summarize_failures`: for each failing line (`>`), it keeps up to 8 test steps before it, plus the `E`/`FAILED`/`ERROR` lines (at most 80 lines). The QA report says the assertion is a symptom and the planner should read the steps to find the cause.
 - `workspace/studio_a_base` (not tracked here): test servers in `test_execute.py`, `test_api.py` and `test_resolve.py` bind port 0 (commit `b1eed6b` in that repo).
 **Why:** v0.13 run (above).
+
+### v0.14 runs (studio_a)
+1. `--from studio_a_base` (`studio_a-20261211-104830`): **complete, acceptance FAIL**. 1/1 features, 314 s, 6.8k fresh tokens. The QA report with test steps led the planner to the real cause ("clear the previous run's result when a new run starts"). That fix removed the previous `run-steps` when a run was rejected, and a later assertion in the same test failed. pytest stops a test at its first failure, so the base report could not show this one.
+2. `--from studio_a_v014` (a copy of run 1) (`studio_a-20261211-111358`): **complete, acceptance PASS**, 23/23 including the regression tests for parts A and B. 1/1 features, 307 s, 6.2k fresh tokens.
+- The evaluator was skipped in both runs (diff ≤ 150 lines), so the sandbox `allowLocalBinding` change is still not tested in a real session.
+- **Next:** manual test of the studio. v0.15 candidate: when acceptance fails after features merge, plan again from the new failures within the same run, so the second run above becomes automatic.
