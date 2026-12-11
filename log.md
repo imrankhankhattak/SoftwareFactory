@@ -240,3 +240,16 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - `DEVIATIONS.md` for this slice (signed).
 - `config.yaml`: `max_tokens_per_run` 150000 → 250000, for the larger studio slice (UI, recording thread, 23 acceptance tests).
 **Why:** the manual test of v0.11 (gaps 1 to 3 above). Working software comes first: a person must be able to record, review, approve and run without writing code.
+
+### v0.12 run 2 (studio_a, `--from studio_a_base`, 2 workers)
+**Blocked, acceptance FAIL** (`studio_a-20261211-033941`): 1/5 features, 465 s, 10k fresh tokens. The base already built the whole spec, so the planner invented 5 test-only "conformance" features. Three of them failed the gate with "No code was changed". F4 failed on `Address already in use`, because several test modules bound the same `$FACTORY_PORT` in one pytest session. F2's retries 2 and 3 ran agent sessions that produced 0 tokens, with no record of why. The real acceptance bug was not planned. **Cause:** a second Run left the old "completed" status on screen until the new run returned, so the test read the invoice too early. It was fixed by hand in the workspace (the run status shows "running" straight away, and the previous run is restored when a run is rejected).
+
+## v0.13 — 2026-12-11 — plan `--from` runs from failures; test ports; empty sessions
+**Type:** factory
+**Changes:**
+- `orchestrator.run`: with `--from`, the base workspace's acceptance tests run first. If they pass, there is nothing to build and the run exits 0. Otherwise `planner.summarize_failures` (only the `FAILED`/`ERROR`/`E` lines, never the test source) goes to the planner as a QA report.
+- `planner.CONTINUE`: every feature must change application code; never plan test-only features; check the code against SPEC.md first.
+- `generator.PROMPT` and AGENTS.md rule 6: servers started by tests bind port 0, never `$FACTORY_PORT` or a fixed port.
+- `orchestrator.run_feature`: a generator session's error result is recorded in `generator_errors`. A session with 0 fresh tokens stops the feature with `error` instead of using up retries without a trace.
+- `tests/test_planner_from.py`: `summarize_failures` keeps only test ids and assertion messages.
+**Why:** v0.12 run 2 (above).

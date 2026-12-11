@@ -14,6 +14,8 @@ your work after the gate passes. Keep the code passing `ruff check .` and `pytes
 
 PROMPT = """Start by reading SPEC.md, progress.md, and running `git log --oneline -20`.
 If init.sh exists, run `bash init.sh`. If the app needs a network port, use $FACTORY_PORT.
+Servers started by tests bind port 0 (a free port from the OS), never $FACTORY_PORT or a
+fixed number: one pytest session starts many servers, and a shared port collides.
 
 Implement this feature (or batch of features), and nothing else:
 {feature}

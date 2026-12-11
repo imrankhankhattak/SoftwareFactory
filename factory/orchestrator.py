@@ -33,7 +33,14 @@ from .common import (
 from .evaluator import evaluate
 from .gate import GateResult, run_acceptance, run_gate
 from .generator import implement
-from .planner import batch_features, overlaps, plan, planner_model, validate_features
+from .planner import (
+    batch_features,
+    overlaps,
+    plan,
+    planner_model,
+    summarize_failures,
+    validate_features,
+)
 from .usage import append_usage, factory_version
 
 OWNED = ("features.json", "progress.md")   # only the orchestrator changes these, on main
@@ -238,6 +245,13 @@ class Factory:
                 entry["cost_usd"] += run.cost_usd
                 entry.setdefault("tokens", []).append(run.tokens)
                 entry.setdefault("generator_denials", []).append(run.denials)
+                if not run.ok:
+                    entry.setdefault("generator_errors", []).append(run.result[-500:])
+                if not fresh_tokens(run.tokens):   # session never ran: not the agent's fault
+                    entry["error"] = f"agent session produced no tokens: {run.result[-500:]}"
+                    feedback = entry["error"]
+                    log(f"{fid} ERROR: {entry['error']}")
+                    break
                 violation = self.guard_refs(wt, branch)
                 entry.setdefault("ref_violations", []).append(violation)
                 if run.budget_hit:
@@ -379,8 +393,16 @@ class Factory:
                              "run interactively or pass --yes")
         if self.wt_root.exists():   # leftovers from a crashed run
             shutil.rmtree(self.wt_root)
+        failures = ""
+        if self.base is not None:   # plan from what is actually broken, not from scratch
+            acc0 = run_acceptance(spec_path.parent, self.base)
+            if acc0.passed:
+                log(f"{self.base.name} already passes the acceptance tests; nothing to build")
+                return 0
+            failures = summarize_failures(acc0.log)
+            log(f"{self.base.name} fails acceptance: {len(failures.splitlines())} lines to planner")
         log(f"planning {spec_path.name} with {planner_model(spec_path, self.cfg)}")
-        self.main, prun = plan(spec_path, self.cfg, self.remaining(), self.base)
+        self.main, prun = plan(spec_path, self.cfg, self.remaining(), self.base, failures)
         self.account(prun)
         if prun.budget_hit:
             raise SystemExit(f"planner hit the token budget ({self.budget}); "

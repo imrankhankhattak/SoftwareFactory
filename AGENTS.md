@@ -26,7 +26,7 @@ A minimal software factory: spec in -> planned features -> agent-built code -> g
 3. Never edit acceptance tests in `evals/*/tests/`.
 4. A feature is done only when gate + evaluator pass and it merges cleanly onto main.
 5. Agents never commit or run git commands that write; the orchestrator commits `feat(<id>): <title>` and owns `features.json`/`progress.md`.
-6. Features may run in parallel: stay inside your feature's `touches`; use `$FACTORY_PORT` for any port.
+6. Features may run in parallel: stay inside your feature's `touches`; use `$FACTORY_PORT` for any port the app serves. Servers started by tests bind port 0, never `$FACTORY_PORT` or a fixed port.
 7. Parallelism must never change the deliverable SPEC.md describes.
 8. With `require_human_merge`, a human approves every merge; a rejection comment is feedback to act on, like evaluator issues.
 

@@ -70,3 +70,13 @@ def test_parse_args():
     assert orchestrator.parse_args(["s.md"]) == ("s.md", False, None)
     with pytest.raises(SystemExit):
         orchestrator.parse_args(["s.md", "--from"])
+
+
+def test_summarize_failures_keeps_only_ids_and_messages():
+    from factory.planner import summarize_failures
+    log = ("    def test_x():\n>       assert a == b\nE       AssertionError: 1 != 2\n"
+           "FAILED tests/t.py::test_x - AssertionError\n1 failed")
+    out = summarize_failures(log)
+    assert out.splitlines() == ["E       AssertionError: 1 != 2",
+                                "FAILED tests/t.py::test_x - AssertionError"]
+    assert "def test_x" not in out

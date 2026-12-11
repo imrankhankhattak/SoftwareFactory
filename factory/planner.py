@@ -34,7 +34,24 @@ Do not create any other files. Do not commit."""
 CONTINUE = """
 This repo already holds code from an earlier factory run (see `git log` and its files).
 Extend that code; never rewrite or delete it. The new features.json lists ONLY the new
-features SPEC.md asks for. You may update init.sh (keep what it already installs)."""
+features SPEC.md asks for. You may update init.sh (keep what it already installs).
+Every feature must change application code: never plan features that only add tests.
+Check the code against SPEC.md first and plan only what it does not do yet."""
+
+QA_REPORT = """
+QA ran its acceptance tests (you cannot see or run them) against the current code. Failures:
+```
+{failures}
+```
+Plan features that fix the application code behind these failures, plus anything else
+SPEC.md asks for that the code does not do yet."""
+
+
+def summarize_failures(log: str, max_lines: int = 40) -> str:
+    """Failing test ids and assertion messages from a pytest log, without test source."""
+    keep = [ln for ln in log.splitlines()
+            if ln.startswith(("FAILED ", "ERROR ", "E "))]
+    return "\n".join(keep[:max_lines])
 
 
 def validate_features(features: list) -> list:
@@ -136,8 +153,9 @@ def _as_units(groups: list[list[dict]], features: list[dict]) -> list[dict]:
 
 
 def plan(spec_path: Path, cfg: dict, token_budget: int,
-         base: Path | None = None) -> tuple[Path, AgentRun]:
-    """With base (an earlier workspace repo), start from a clone of it instead of an empty repo."""
+         base: Path | None = None, failures: str = "") -> tuple[Path, AgentRun]:
+    """With base (an earlier workspace repo), start from a clone of it instead of an empty repo.
+    failures: summarized acceptance failures of base, handed to the planner as a QA report."""
     name = spec_path.parent.name
     workdir = ROOT / "workspace" / name
     if base is not None and base.resolve() == workdir.resolve():
@@ -160,6 +178,8 @@ def plan(spec_path: Path, cfg: dict, token_budget: int,
     (workdir / ".gitignore").write_text("__pycache__/\n*.pyc\n.pytest_cache/\n.ruff_cache/\n.tmp/\n")
 
     prompt = PROMPT + (CONTINUE if base is not None else "")
+    if base is not None and failures:
+        prompt += QA_REPORT.format(failures=failures)
     run = run_agent(prompt, workdir, planner_model(spec_path, cfg),
                     cfg["max_turns_per_session"], token_budget, SYSTEM)
 
