@@ -237,5 +237,6 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - Compiler fixes from a second manual test (studio): (1) clicks on page or form backgrounds (no role, container tag or text over 80 characters) are dropped, because they became steps that targeted the whole page's text; (2) a `search_select` option is always `{{name}}`, overriding part A's equal-text rule. Typing "Cob" and picking "Cobalt IT Services" used to fix the workflow to that one supplier.
 - 23 acceptance tests. `test_regression.py` runs the `workflow_core_a` and `workflow_core_b` acceptance tests again against the new build, because `run_acceptance` only runs the current eval's tests and this slice changes the executor.
 - Checked with a throwaway reference implementation: 5 out of 5 runs pass 23/23. The part-B build fails the new tests, and the 2 regression tests pass.
-- `DEVIATIONS.md` for this slice (unsigned).
+- `DEVIATIONS.md` for this slice (signed).
+- `config.yaml`: `max_tokens_per_run` 150000 → 250000, for the larger studio slice (UI, recording thread, 23 acceptance tests).
 **Why:** the manual test of v0.11 (gaps 1 to 3 above). Working software comes first: a person must be able to record, review, approve and run without writing code.
