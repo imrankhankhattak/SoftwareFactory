@@ -271,3 +271,11 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 2. `--from studio_a_v014` (a copy of run 1) (`studio_a-20261211-111358`): **complete, acceptance PASS**, 23/23 including the regression tests for parts A and B. 1/1 features, 307 s, 6.2k fresh tokens.
 - The evaluator was skipped in both runs (diff ≤ 150 lines), so the sandbox `allowLocalBinding` change is still not tested in a real session.
 - **Next:** manual test of the studio. v0.15 candidate: when acceptance fails after features merge, plan again from the new failures within the same run, so the second run above becomes automatic.
+
+### v0.14 manual test (studio_a, `python -m wfcore serve`, fixture invoice app)
+A human recorded, approved, published and ran a workflow (`test1`, 8 steps, 4 required inputs, PIN marked sensitive) from the studio.
+- Works: recording through the studio, compile (no background clicks, no extra navigate step, `{{supplier_name}}`), approve → publish, and runs with different suppliers (both `completed`).
+- Gap 1: **a rejected run looks like nothing happened.** Leaving a required field empty gives a correct 422 (`missing required input 'invoice_number'`). The studio shows that message in the alert bar at the top of the page, off screen from the Run panel. The run status is cleared and the step list is empty. → Show the error inside the Run panel, check required fields before sending, and show a visible rejected status.
+- Gap 2: **redacting secrets corrupts error text and leaks the secret.** With `approval_pin = "p"`, a step error read `Ex{{approval_pin}}ectedResultError: ... ex{{approval_pin}}ected result not met`. Redaction replaces the value wherever it appears in the text, which mangles messages and shows which characters the secret contains. → Redact only where the value was actually used, never by text search over messages.
+- Gap 3: **the API accepts an empty string for a required input.** `"invoice_number": ""` starts the run, and it fails at Save after the 30 s expected-result timeout. → Treat an empty string as missing (422).
+**Next:** studio_b fixes gaps 1 to 3, with acceptance tests.
