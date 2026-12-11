@@ -219,3 +219,12 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - Checked with a throwaway reference implementation: 5 out of 5 runs pass 54/54. An empty app dir gives 9 failed and 45 errors.
 - `workflow_core_a/DEVIATIONS.md` signed. `config.yaml`: `workers` 5 → 2.
 **Why:** Run A passed (7/7, 54.6k fresh tokens, $2.36). Part B completes the record → execute loop. The 150k budget stays.
+
+### v0.11 run (workflow_core_b, `--from workflow_core_a`, 2 workers)
+**Complete, acceptance PASS** (`workflow_core_b-20261211-013053`): 6/6 features, 736 s, 40.5k fresh tokens (weekly 39% → 40%).
+**Manual test** (a human recorded a session in headed Chromium on the fixture app, then the workflow was approved, published and executed through the API):
+- Works: compile (9 steps, 4 inputs, PIN marked sensitive), approve → publish → history, executions with 3 different suppliers saved the right invoice, a missing input → 422, the PIN is never in the db.
+- Gap 1: **no user entry point for recording.** Recording needs Python (`record(page, ...)`). The API only accepts events posted to it, so a manual test needed a helper script. → The next slice must add a way to start and stop a recording without code.
+- Gap 2: a supplier that isn't in the list fails with `TargetNotFoundError: no visible element matched the target`, with no step name, option or `{{variable}}`. → Error messages must say what was being looked for (by variable name, never by value).
+- Gap 3: a click that navigates also records a separate `navigate` step (step_002 click "Invoices" + step_003 open invoices.html). This is harmless at run time but noise for a reviewer.
+**Rule:** acceptance tests prove the pinned interfaces. They do not prove the product can be used. Every slice now ends with a manual run through the user's entry point before the next slice is planned.
