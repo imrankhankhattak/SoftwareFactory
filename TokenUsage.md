@@ -11,3 +11,4 @@ percents, includes other usage on the account).
 | workflow_core_b-20261211-013053 | v0.11 | workflow_core_b | complete | PASS | 2 | 6/6 | 736 | 100 | 40,415 | 1,483,652 | 219,732 | 40,515 | 39% → 40% |  |
 | studio_a-20261211-032711 | v0.12 | studio_a | complete | FAIL | 2 | 6/6 | 843 | 126 | 46,798 | 1,898,284 | 307,306 | 46,924 | 42% → 44% |  |
 | studio_a-20261211-033941 | v0.12 | studio_a | blocked | FAIL | 2 | 1/5 | 465 | 28 | 9,923 | 355,152 | 57,375 | 9,951 | 46% → 47% |  |
+| studio_a-20261211-103811 | v0.13 | studio_a | blocked | FAIL | 2 | 1/2 | 560 | 124 | 36,736 | 1,825,966 | 232,735 | 36,860 | 53% → 54% |  |

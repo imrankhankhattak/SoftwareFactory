@@ -253,3 +253,15 @@ Cache tokens are excluded because every session writes ~34k tokens of cached sys
 - `orchestrator.run_feature`: a generator session's error result is recorded in `generator_errors`. A session with 0 fresh tokens stops the feature with `error` instead of using up retries without a trace.
 - `tests/test_planner_from.py`: `summarize_failures` keeps only test ids and assertion messages.
 **Why:** v0.12 run 2 (above).
+
+### v0.13 run (studio_a, `--from studio_a_base`, 2 workers)
+**Blocked, acceptance FAIL** (`studio_a-20261211-103811`): 1/2 features, 560 s, 36.8k fresh tokens. The 5-line QA report (`'Zephyr Brand-New Co' == 'a'`) led the planner to a wrong cause, so it planned search_select typing and combobox grouping instead of the stale run status. F1 merged and broke the `workflow_core_a` regression test. F2 followed the new port-0 rule, the evaluator rejected that as outside `touches`, and the reverted ports collided again. The evaluator could not run any test that binds a port (sandbox `EPERM`), so it judged from the code alone.
+
+## v0.14 — 2026-12-11 — evaluator can bind ports; QA report shows steps; port rule in evaluator
+**Type:** factory
+**Changes:**
+- `common.SANDBOX`: `network.allowLocalBinding: true`. Agents' Bash (evaluator included) can now start local test servers.
+- `evaluator.PROMPT`: switching test servers to port 0 is always allowed, even outside `touches`.
+- `planner.summarize_failures`: for each failing line (`>`), it keeps up to 8 test steps before it, plus the `E`/`FAILED`/`ERROR` lines (at most 80 lines). The QA report says the assertion is a symptom and the planner should read the steps to find the cause.
+- `workspace/studio_a_base` (not tracked here): test servers in `test_execute.py`, `test_api.py` and `test_resolve.py` bind port 0 (commit `b1eed6b` in that repo).
+**Why:** v0.13 run (above).

@@ -37,6 +37,8 @@ Steps:
 2. Run the app the way SPEC.md describes to check each acceptance criterion yourself.
    Run it in a scratch dir (`mktemp -d`), never in the repo root. Do not commit.
 3. Check the tests actually exercise the acceptance criteria (not just trivially pass).
+   Changing any test so its servers bind port 0 instead of $FACTORY_PORT or a fixed port is
+   a factory rule: always allowed, even outside the feature's touches. Never flag it.
 
 Score 1-5 (5 = fully meets spec). Set passed=true only if every acceptance criterion
 holds and score >= {min_score}. List concrete, actionable issues (empty if none)."""

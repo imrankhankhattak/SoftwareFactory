@@ -39,7 +39,9 @@ Every feature must change application code: never plan features that only add te
 Check the code against SPEC.md first and plan only what it does not do yet."""
 
 QA_REPORT = """
-QA ran its acceptance tests (you cannot see or run them) against the current code. Failures:
+QA ran its acceptance tests (you cannot run them) against the current code. Each failure shows
+the steps that led to it ("> " marks the failing line). The assertion message is a symptom:
+read the steps before it to find the cause (stale UI state, timing, wrong data) in the code.
 ```
 {failures}
 ```
@@ -47,11 +49,22 @@ Plan features that fix the application code behind these failures, plus anything
 SPEC.md asks for that the code does not do yet."""
 
 
-def summarize_failures(log: str, max_lines: int = 40) -> str:
-    """Failing test ids and assertion messages from a pytest log, without test source."""
-    keep = [ln for ln in log.splitlines()
-            if ln.startswith(("FAILED ", "ERROR ", "E "))]
-    return "\n".join(keep[:max_lines])
+def summarize_failures(log: str, max_lines: int = 80, context: int = 8) -> str:
+    """A QA bug report from a pytest log: failing ids, assertion messages, and the few test
+    steps just before each failing line (what led up to it). Not the whole test source."""
+    lines = log.splitlines()
+    keep: list[int] = []
+    for i, ln in enumerate(lines):
+        if ln.startswith(">"):
+            j = i
+            while j > 0 and i - j < context and lines[j - 1].strip() and not lines[j - 1].startswith(("_", "=")):
+                j -= 1
+            keep.extend(range(j, i + 1))
+        elif ln.startswith(("FAILED ", "ERROR ", "E ")):
+            keep.append(i)
+    seen: set[int] = set()
+    out = [lines[i] for i in keep if not (i in seen or seen.add(i))]
+    return "\n".join(out[:max_lines])
 
 
 def validate_features(features: list) -> list:

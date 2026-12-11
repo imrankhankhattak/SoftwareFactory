@@ -26,7 +26,9 @@ VENV_BIN = str(Path(PYTHON).parent)
 # Agents get file tools and Bash. Bash runs inside the OS sandbox (macOS Seatbelt / Linux
 # bubblewrap): writes are confined to the workspace, and unsandboxed escapes are disabled.
 ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
-SANDBOX = {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
+# allowLocalBinding: tests start local HTTP servers; without it every such test fails with EPERM.
+SANDBOX = {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+           "network": {"allowLocalBinding": True}}
 
 
 def load_config() -> dict:

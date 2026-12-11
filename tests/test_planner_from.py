@@ -72,11 +72,13 @@ def test_parse_args():
         orchestrator.parse_args(["s.md", "--from"])
 
 
-def test_summarize_failures_keeps_only_ids_and_messages():
+def test_summarize_failures_keeps_steps_before_failure():
     from factory.planner import summarize_failures
-    log = ("    def test_x():\n>       assert a == b\nE       AssertionError: 1 != 2\n"
+    log = ("______ test_x ______\n    def test_x():\n        click()\n>       assert a == b\n"
+           "E       AssertionError: 1 != 2\n\nother.py:9: AssertionError\n"
            "FAILED tests/t.py::test_x - AssertionError\n1 failed")
     out = summarize_failures(log)
-    assert out.splitlines() == ["E       AssertionError: 1 != 2",
+    assert out.splitlines() == ["    def test_x():", "        click()", ">       assert a == b",
+                                "E       AssertionError: 1 != 2",
                                 "FAILED tests/t.py::test_x - AssertionError"]
-    assert "def test_x" not in out
+    assert "______" not in out and "other.py" not in out
